@@ -26,16 +26,20 @@ from lorawan_energy import compute_energy_matrix
 from approximation.binary_search import find_2approx_assignment
 from scheduler.energy_optimizer import energy_optimal_downshift
 from approximation.graph_utils import compute_loads
-from baselines import run_all_baselines, ALL_BASELINES
+from baselines import (
+    run_all_baselines, ALL_BASELINES,
+    run_all_deadline_baselines, DEADLINE_CONSTRAINED_BASELINES,
+)
+from scheduler.cyclic_hypercycle_wrapper import run_cyclic_hypercycle_scheduler
 from data_structures import INF
+from validator.bruteforce_comparator import theoretical_lower_bound
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Baseline Comparison Runner")
     parser.add_argument("--config", "-c", default="config.json")
     parser.add_argument("--ilp", action="store_true", help="Run ILP for exact OPT")
-    parser.add_argument("--multi", action="store_true",
-                        help="Run multiple instance sizes for scalability")
     args = parser.parse_args()
 
     config = load_config(args.config)
@@ -137,15 +141,19 @@ def main():
 
     # ── Optional ILP ──────────────────────────────────────────────────
     ilp_opt = None
+    ilp_proven = False
+    lower_bound = max(w_star, theoretical_lower_bound(n, m, P))
+    print(f"\n  Proven lower bound on OPT: {lower_bound} ms")
     if args.ilp:
         print(f"{'─'*72}")
         print(f"  Running ILP solver for exact OPT...")
         try:
             from validator.ilp_solver import ilp_optimal_makespan
             t0 = time.time()
-            ilp_opt, _ = ilp_optimal_makespan(n, m, P, time_limit_s=30)
+            ilp_opt, _, ilp_proven = ilp_optimal_makespan(n, m, P, time_limit_s=30)
             t_ilp = time.time() - t0
-            print(f"  Exact OPT: {ilp_opt} ms   Time: {t_ilp:.3f}s")
+            opt_label = "Exact OPT" if ilp_proven else "Best found (time limit, not proven)"
+            print(f"  {opt_label}: {ilp_opt} ms   Time: {t_ilp:.3f}s")
         except Exception as e:
             print(f"  ILP failed: {e}")
 
@@ -156,19 +164,20 @@ def main():
 
     # Header
     if ilp_opt:
-        header = f"{'Algorithm':<28} {'Makespan (ms)':>14} {'Ratio (w*)':>12} {'vs OPT':>10} {'Time (s)':>10}"
+        header = f"{'Algorithm':<28} {'Makespan (ms)':>14} {'Ratio (LB)':>12} {'vs ILP':>10} {'Time (s)':>10}"
     else:
-        header = f"{'Algorithm':<28} {'Makespan (ms)':>14} {'Ratio (w*)':>12} {'Time (s)':>10}"
+        header = f"{'Algorithm':<28} {'Makespan (ms)':>14} {'Ratio (LB)':>12} {'Time (s)':>10}"
     print(header)
     print("─" * len(header))
 
     # Reference: OPT
     if ilp_opt:
-        print(f"{'Exact OPT (ILP)':.<28} {ilp_opt:>14} {'1.000':>12} {'1.000':>10} {'—':>10}")
+        label = "Exact OPT (ILP)" if ilp_proven else "Best found (not proven)"
+        print(f"{label:.<28} {ilp_opt:>14} {ilp_opt / lower_bound:>12.3f} {'1.000':>10} {'—':>10}")
 
     # Our algorithm
     if makespan_2approx is not None:
-        ratio_str = f"{makespan_2approx / w_star:.3f}" if w_star > 0 else "—"
+        ratio_str = f"{makespan_2approx / lower_bound:.3f}"
         if ilp_opt:
             opt_str = f"{makespan_2approx / ilp_opt:.4f}"
             print(f"{'★ 2-Approx (Ours)':.<28} {makespan_2approx:>14} {ratio_str:>12} {opt_str:>10} {t_2approx:>10.4f}")
@@ -182,7 +191,7 @@ def main():
         res = baseline_results[name]
         if res["feasible"]:
             ms = res["makespan"]
-            ratio = ms / w_star if w_star > 0 else 0
+            ratio = ms / lower_bound
             ratio_str = f"{ratio:.3f}"
             time_str = f"{res['time_s']:.4f}"
             extra = ""
@@ -217,29 +226,92 @@ def main():
     # ── Improvement summary ───────────────────────────────────────────
     if makespan_2approx is not None:
         print(f"\n{'─'*72}")
-        print(f"  IMPROVEMENT OF 2-APPROX OVER BASELINES")
+        print(f"  2-APPROX MAKESPAN COMPARED WITH BASELINES")
         print(f"{'─'*72}")
         for name in ["Min-Min", "Max-Min", "Greedy Least-Loaded", "Random Assignment"]:
             res = baseline_results[name]
             if res["feasible"] and res["makespan"] > 0:
-                improvement = (res["makespan"] - makespan_2approx) / res["makespan"] * 100
-                speedup = res["makespan"] / makespan_2approx
-                print(f"  vs {name:.<26} {improvement:>6.1f}% better   ({speedup:.2f}× lower makespan)")
+                change = (makespan_2approx - res["makespan"]) / res["makespan"] * 100
+                word = "lower" if change < 0 else "higher"
+                print(f"  vs {name:.<26} {abs(change):>6.1f}% {word}")
+
+    # ── Deadline-Constrained Baselines & APR-Cyclic Evaluation ─────────
+    print(f"\n{'='*72}")
+    print(f"  PHYSICAL DEADLINE-CONSTRAINED BASELINES vs. APR-PACKING SCHEDULER")
+    print(f"  (Enforces s_i >= r_i, f_i <= D_i, non-preemption, and Omega(t) <= {config.gateway.max_concurrent_demodulations})")
+    print(f"{'='*72}\n")
+
+    # Run APR-accelerated cyclic scheduler
+    t0 = time.time()
+    cyclic_res = run_cyclic_hypercycle_scheduler(
+        packets=packets,
+        machines=machines,
+        P_full=P,
+        config=config,
+        E_full=E,
+        check_invariants=True,
+    )
+    t_cyclic = time.time() - t0
+    total_apr_skips = sum(c.get("apr_shortcircuits", 0) for c in cyclic_res.cycle_results)
+    total_packing_runs = sum(c.get("packing_runs", 0) for c in cyclic_res.cycle_results)
+
+    # Run 6 deadline baselines
+    deadline_results = run_all_deadline_baselines(
+        packets=packets,
+        machines=machines,
+        P_full=P,
+        H_ms=H_ms,
+        max_demod=config.gateway.max_concurrent_demodulations,
+        E_full=E,
+    )
+
+    rt_header = f"{'Algorithm':<32} {'PDR':>8} {'Sched/Total':>13} {'Makespan':>10} {'Energy(mJ)':>12} {'Time (s)':>10}"
+    print(rt_header)
+    print("─" * len(rt_header))
+
+    pdr_cyclic = 100.0 * len(cyclic_res.entries) / max(1, len(packets))
+    energy_cyclic = cyclic_res.energy_stats.get("scheduled_energy_mj", 0.0)
+    sched_cyclic_str = f"{len(cyclic_res.entries)}/{len(packets)}"
+    print(
+        f"{'★ APR-Packing (Ours Cyclic)':.<32} "
+        f"{pdr_cyclic:>7.1f}% "
+        f"{sched_cyclic_str:>13} "
+        f"{cyclic_res.makespan_ms:>10} "
+        f"{energy_cyclic:>12.1f} "
+        f"{t_cyclic:>10.4f}"
+    )
+
+    for b_name, b_data in deadline_results.items():
+        sched_b_str = f"{b_data['scheduled_count']}/{len(packets)}"
+        print(
+            f"{'  ' + b_name:.<32} "
+            f"{b_data['pdr_pct']:>7.1f}% "
+            f"{sched_b_str:>13} "
+            f"{b_data['makespan_ms']:>10} "
+            f"{b_data['energy_mj']:>12.1f} "
+            f"{b_data['runtime_s']:>10.4f}"
+        )
+
+    print(f"\n  [APR Bound Short-Circuit Efficiency]")
+    print(f"  Packets certified & accepted via APR bound without simulation: {total_apr_skips}")
+    print(f"  Packing algorithm invocations required:                       {total_packing_runs}")
 
     # ── Save results to JSON ──────────────────────────────────────────
     output = {
         "instance": {"n": n, "m": m, "H_ms": H_ms},
         "algorithms": {},
     }
+    output["instance"]["lower_bound_ms"] = lower_bound
     if ilp_opt:
-        output["exact_opt_ms"] = ilp_opt
+        output["ilp_makespan_ms"] = ilp_opt
+        output["ilp_proven_optimal"] = ilp_proven
 
     if makespan_2approx is not None:
         output["algorithms"]["2-Approx (Ours)"] = {
             "makespan_ms": makespan_2approx,
             "w_star": w_star,
             "time_s": round(t_2approx, 4),
-            "ratio_to_opt": round(makespan_2approx / ilp_opt, 4) if ilp_opt else None,
+            "ratio_to_ilp": round(makespan_2approx / ilp_opt, 4) if ilp_opt else None,
             "guarantee": "≤ 2.0",
         }
 
@@ -247,7 +319,7 @@ def main():
         output["algorithms"][name] = {
             "makespan_ms": res["makespan"] if res["feasible"] else None,
             "time_s": round(res.get("time_s", 0), 4),
-            "ratio_to_opt": round(res["makespan"] / ilp_opt, 4) if (ilp_opt and res["feasible"]) else None,
+            "ratio_to_ilp": round(res["makespan"] / ilp_opt, 4) if (ilp_opt and res["feasible"]) else None,
             "guarantee": "None",
         }
         if name == "Random Assignment" and res.get("random_makespans"):

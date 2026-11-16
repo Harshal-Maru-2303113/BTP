@@ -2,7 +2,7 @@
 
 ## Academic Thesis (main.tex → main.pdf)
 
-A complete ~15-page academic BTP report in IEEE format covering:
+An academic BTP report covering:
 
 ### Sections
 
@@ -27,22 +27,23 @@ A complete ~15-page academic BTP report in IEEE format covering:
 
 4. **LoRaWAN Hypercycle Scheduling with Hardware Constraints** (§4)
    - Gateway demodulation constraint (8 concurrent)
-   - Phase 1.5: Energy-optimal capacity-constrained downshifting (Theorem 4.1)
-   - Per-channel EDF timeline with segment tree
+   - Phase 1.5: Capacity-constrained energy downshifting
+   - Per-machine EDF timeline with segment tree and repair
    - Complete Algorithm 3 pseudocode
 
-5. **Time Complexity Analysis** (§5)
-   - Phase-by-phase breakdown with formal proofs
-   - Overall system bound: O(m²·A·log m·log Δw + k_drop·n·log H)
-   - Hardware-fixed bound: O(n²·log H); quasi-linear when k_drop = 0
+5. **Proven Lower Bound on OPT** (§5)
 
-6. **Experimental Validation** (§6)
-   - Approximation ratio: 1302/800 = 1.6275 ≤ 2.0
+6. **Time Complexity Analysis** (§6)
+   - Phase-by-phase breakdown
+   - Overall bound: O(m²·A·log m·log Δw + (k_drop+1)·T_pass)
+
+7. **Experimental Validation** (§7)
+   - Ratio: 2105/1240 = 1.698 against best known, 1.999 against lower bound
+   - Comparison with heuristics
    - Demodulation occupancy: peak 8/8
-   - Radio energy consumption analysis (Casals et al. 2017)
-   - Physical bottleneck analysis of drops
+   - Radio energy analysis and drop behaviour
 
-7. **Conclusion and Future Work** (§7)
+8. **Conclusion and Future Work** (§8)
    - Dynamic TPC, runtime slack reclamation, (m,k)-firm deadlines
 
 ### LaTeX Structure
@@ -58,7 +59,7 @@ A complete ~15-page academic BTP report in IEEE format covering:
 
 | File | Content |
 |---|---|
-| `upper_bound_proof.md` | Complete 600-line proof of the 2-approximation upper bound |
+| `upper_bound_proof.md` | Proof of the 2-approximation upper bound |
 | `baseline_comparison.md` | Detailed baseline analysis + 5-suite stress test results |
 | `simulation_report.md` | Large-scale simulation results (n=100 to 10,000) |
 | `input.md` | System input and configuration guide |
@@ -69,32 +70,29 @@ A complete ~15-page academic BTP report in IEEE format covering:
 
 ## Key Numbers for Presentations
 
-### End-to-End Pipeline Benchmark (main.py / Thesis §6)
-| Metric | Value | Context |
+### End-to-End Pipeline Benchmark (main.py)
+| Metric | Period mode (default) | Slack mode |
 |---|---|---|
-| Total packets generated | 234 | 50 end-devices, harmonic periods |
-| Packets scheduled | 101 (43.16%) | Full temporal & demod feasibility |
-| Packets dropped | 133 (56.84%) | Physical limitation ($t=0$ synchronous release saturation) |
-| Timeline calendar span | 90,072 ms | Within $H = 100,000$ ms hypercycle (90.07% utilization) |
-| Machine load makespan | **1,302 ms** | Maximum single-channel airtime burden |
-| Exact OPT makespan (B&B) | **800 ms** | Exact combinatorial minimum on scheduled subset |
-| **Empirical approx ratio** | **1.6275 ≤ 2.0 ✅** | **18.6% safety margin below theoretical 2.0 bound** |
-| Peak concurrent demod | 8 / 8 ✅ | Never exceeds SX1301/1302 hardware limit |
-| Scheduler execution time | ~0.4–0.6s | Linear with respect to packet count |
+| Total packets generated | 224 | 224 |
+| Packets scheduled | 224 (100%) | 80 (35.71%) |
+| Packets dropped | 0 | 144 (64.29%) |
+| Timeline calendar span | 90,150 ms | 90,088 ms |
+| Machine load makespan | **2,105 ms** | 864 ms |
+| Peak concurrent demod | 8 / 8 | 8 / 8 |
+| Scheduler execution time | ~0.5–0.8 s | ~2 s |
 
 ### Full Workload Allocation Benchmark (run_baseline_comparison.py)
 | Metric | Value | Context |
 |---|---|---|
-| Workload | 234 packets | All packets assigned across 48 machines (Phase 1 only) |
-| Critical threshold $w^*$ | 775 ms | Binary search certificate ($OPT \ge 775$ ms) |
-| 2-Approx makespan | **1,545 ms** | All machines $\le 2w^*$ |
-| Exact OPT makespan (ILP) | **933 ms** | Exact global optimum |
-| **Empirical approx ratio** | **1.656 ≤ 2.0 ✅** | Ratio to exact OPT ($1,545 / 933$) |
-| **Total radio energy (2-Approx)** | **6,493.8 mJ** | Lowest energy among all coordinated algorithms |
-| Baseline energy overhead | +34.5% to +45.1% | Heuristics offload to higher SFs, inflating energy |
-| Worst heuristic ratio | 3.31× | Greedy LL & Min-Min on adversarial stress tests |
-| Random ALOHA worst | 22.1× | Pure uncoordinated baseline degradation |
-| Hardness lower bound | 3/2 (1.50×) | Lenstra, Shmoys & Tardos (1990) NP-hardness bound |
+| Workload | 224 packets | All packets across 48 machines |
+| Critical threshold $w^*$ | 1,053 ms | $\text{OPT} \ge 1{,}053$ ms |
+| 2-Approx makespan | **2,105 ms** | All machines $\le 2w^*$ |
+| Best ILP solution found | **1,240 ms** | Not proven optimal (60 s limit) |
+| **Ratio** | **1.698** to best known, **1.999** to lower bound | |
+| Best heuristic | 1,323 ms (Max-Min) | Lower makespan than the 2-approximation |
+| **Total radio energy (2-Approx)** | **5,922.7 mJ** | Lowest of all five algorithms |
+| Baseline energy overhead | +12.0% to +25.9% | Heuristics use higher SFs to lower makespan |
+| Hardness lower bound | 3/2 (1.50×) | Lenstra, Shmoys & Tardos (1990), unless P = NP |
 
 ---
 
@@ -102,7 +100,7 @@ A complete ~15-page academic BTP report in IEEE format covering:
 
 1. **Gairing, Monien, Woclaw (2007)** — Base 2-approximation algorithm (TCS)
 2. **Semtech SX1276 Datasheet §4.1.1.7** — LoRa Modem Designer's Guide (exact ToA formula)
-3. **Casals, Mir, Vidal, Gomez (2017)** — "Modeling the Energy Performance of LoRaWAN", Sensors 17(10):2364
+3. **Casals, Mir, Vidal, Gomez (2017)** — "Modeling the Energy Performance of LoRaWAN", Sensors 17(10):2364 (state structure)
 4. **Bouguera et al. (2018)** — "Energy Consumption Model for Sensor Nodes Based on LoRa and LoRaWAN", Sensors 18(7):2104
 5. **Graham (1966)** — List scheduling bounds
 6. **Ibarra & Kim (1977)** — Min-Min, Max-Min heuristics

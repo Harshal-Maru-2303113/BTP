@@ -12,6 +12,7 @@ from typing import List, Tuple
 
 from data_structures import Packet, Machine
 from config_loader import SimConfig
+from lorawan_toa import packet_toa_ms
 
 
 def create_machines(config: SimConfig) -> List[Machine]:
@@ -37,10 +38,11 @@ def generate_packets(config: SimConfig,
     Workflow
     --------
     1. For each end-device, randomly pick (period, payload_size, priority).
-    2. Verify the period divides H (harmonic constraint).
+    2. Verify the period divides H (harmonic constraint). If the duty-cycle
+       limit forbids that period even at the fastest SF, use the next legal one.
     3. Expand instances:  release = k * period, k = 0, 1, …, H/period − 1.
-    4. Compute deadline = release + slack_factor × min feasible ToA.
-       Clamp deadline to H.
+    4. Deadline: release + period ("period" mode) or
+       release + slack_factor x min feasible ToA ("slack" mode). Clamp to H.
     """
     rng = random.Random(config.traffic.seed)
     H_ms = config.network.hypercycle_duration_ms
@@ -63,25 +65,20 @@ def generate_packets(config: SimConfig,
         lo, hi = config.traffic.priority_range
         priority = round(rng.uniform(lo, hi), 2)
 
-        num_instances = H_ms // period
+        # Minimum airtime across all machines, used for deadlines and duty cycle
+        min_toa_int = min(packet_toa_ms(payload, mach.sf, config) for mach in machines)
 
-        # Compute minimum feasible ToA across all machines for this payload
-        # (used for deadline calculation)
-        from lorawan_toa import compute_toa_ms
-        phy = config.lora_phy
-        min_toa_ms = min(
-            compute_toa_ms(
-                payload_bytes=payload, sf=mach.sf,
-                bw_hz=phy.bandwidth_hz,
-                coding_rate=phy.coding_rate,
-                preamble_symbols=phy.preamble_symbols,
-                crc_enabled=phy.crc_enabled,
-                explicit_header=phy.explicit_header,
-                ldr_mode=phy.low_data_rate_optimize,
-            )
-            for mach in machines
-        )
-        min_toa_int = max(1, int(math.ceil(min_toa_ms)))
+        limit = config.network.duty_cycle_limit
+        if limit is not None and min_toa_int > limit * period:
+            legal = [p for p in harmonic_periods if min_toa_int <= limit * p]
+            if not legal:
+                raise ValueError(
+                    f"Payload {payload} B ({min_toa_int} ms) breaks duty cycle {limit} "
+                    f"for every period in {harmonic_periods}."
+                )
+            period = min(legal)
+
+        num_instances = H_ms // period
 
         cyclic_cfg = getattr(config, "cyclic_executive", None)
         deadline_mode = getattr(cyclic_cfg, "deadline_mode", "slack") if cyclic_cfg else "slack"

@@ -18,12 +18,12 @@
 ### approximation/binary_search.py
 | Function | Signature | Returns |
 |---|---|---|
-| `find_2approx_assignment` | `(n, m, P, C, b, H_ms)` | `(alpha, w_star)` or `(None, 0)` |
+| `find_2approx_assignment` | `(n, m, P, C, b, H_ms?, check_invariants?)` | `(alpha, w_star)` or `(None, 0)` |
 
 ### approximation/truemper.py
 | Function | Signature | Returns |
 |---|---|---|
-| `unsplittable_truemper` | `(n, m, P, C, w, b, alpha?)` | `List[int]` (assignment) or `None` |
+| `unsplittable_truemper` | `(n, m, P, C, w, b, alpha?, check_invariants?)` | `List[int]` (assignment) or `None` |
 
 ### approximation/blocking_flow.py
 | Function | Signature | Returns |
@@ -52,7 +52,9 @@
 ### scheduler/lorawan_scheduler.py
 | Function | Signature | Returns |
 |---|---|---|
-| `_build_edf_timeline_with_demod` | `(packets, machines, P, alpha, H_ms, max_demod, candidate_ids)` | `(entries, deadline_viols, demod_viols)` |
+| `_earliest_free_start` | `(demod_tree, start, latest_finish, toa, max_demod)` | `int` or `None` |
+| `_build_edf_timeline_with_demod` | `(pkt_map, machines, P, alpha, H_ms, max_demod, candidate_ids, w_star)` | `(entries, violators)` |
+| `_pick_drop_victim` | `(violators, entries, candidate_ids, pkt_map, P)` | `int` (packet id) |
 | `lorawan_hypercycle_scheduler` | `(packets, machines, P_full, H_ms, max_demod, check_invariants, E_full?, enable_energy_opt?)` | `ScheduleResult` |
 
 ### scheduler/cyclic_hypercycle_wrapper.py
@@ -67,9 +69,6 @@
 ### lorawan_energy.py
 | Function | Signature | Returns |
 |---|---|---|
-| `compute_phy_payload_len` | `(app_payload_bytes, fopts_bytes?)` | `int` (bytes) |
-| `compute_semtech_toa_s` | `(phy_payload_bytes, sf, bw_hz?, ...)` | `float` (seconds) |
-| `compute_semtech_toa_ms` | `(phy_payload_bytes, sf, bw_hz?, ...)` | `float` (milliseconds) |
 | `compute_class_a_cycle_energy` | `(app_payload_bytes, sf, t_cycle_s, ...)` | `(t_tx_s, e_tx_j, e_cycle_j, i_avg_a)` |
 | `estimate_battery_life_years` | `(i_avg_a, battery_capacity_mah?, derating_factor?)` | `float` (years) |
 | `compute_energy_matrix` | `(packets, machines, config, P)` | `List[List[float]]` E[n][m] (mJ) |
@@ -77,7 +76,9 @@
 ### lorawan_toa.py
 | Function | Signature | Returns |
 |---|---|---|
-| `compute_toa_ms` | `(payload_bytes, sf, bw_hz, ...)` | `float` (ms) |
+| `compute_phy_payload_len` | `(app_payload_bytes, fopts_bytes?)` | `int` (bytes) |
+| `compute_toa_ms` | `(phy_payload_bytes, sf, bw_hz, ...)` | `float` (ms) |
+| `packet_toa_ms` | `(app_payload_bytes, sf, config)` | `int` (ms) |
 | `compute_toa_matrix` | `(packets, machines, config)` | `List[List[int]]` P[n][m] |
 | `compute_cost_matrix` | `(P, m)` | `List[List[int]]` C[n][m] |
 
@@ -120,12 +121,12 @@
 ### validator/ilp_solver.py
 | Function | Signature | Returns |
 |---|---|---|
-| `ilp_optimal_makespan` | `(n, m, P, time_limit_s)` | `(opt, alpha)` or `(None, None)` |
+| `ilp_optimal_makespan` | `(n, m, P, time_limit_s)` | `(makespan, alpha, proven)` or `(None, None, False)` |
 
 ### validator/feasibility_certificate.py
 | Function | Signature | Returns |
 |---|---|---|
-| `compute_schedulability_certificate` | `(packets, machines, P, H_ms, E?, tau_ms?)` | `dict` (LB, X_tight, safety margin, verdict) |
+| `compute_feasibility_bound` | `(packets, machines, P, H_ms, E?)` | `dict` (lower bound, verdict, energy bounds) |
 
 ### validator/bruteforce_comparator.py
 | Function | Signature | Returns |
@@ -133,7 +134,7 @@
 | `naive_bruteforce_makespan` | `(n, m, P)` | `(cmax, assignment, elapsed)` |
 | `theoretical_lower_bound` | `(n, m, P)` | `int` |
 | `compute_greedy_lpt_ub` | `(n, m, P)` | `(ub, assignment)` |
-| `exact_optimal_makespan` | `(n, m, P, machines?, initial_ub?, time_limit_s?)` | `(cmax, assignment, elapsed)` |
+| `exact_optimal_makespan` | `(n, m, P, initial_ub?, time_limit_s?)` | `(cmax, assignment, elapsed, proven)` |
 | `verify_bruteforce_soundness` | `(num_trials)` | `bool` |
 | `run_makespan_comparison_benchmark` | `(config_path)` | `dict` of results |
 | `compare_scheduled_packets_opt` | `(config_path)` | `dict` of results |
@@ -148,12 +149,12 @@
 | `__init__(n)` | O(n) | Create tree over [0, n-1] |
 | `range_add(l, r, val)` | O(log n) | Add val to [l, r] |
 | `range_max(l, r)` | O(log n) | Max value in [l, r] |
-| `reset()` | O(n) | Zero entire tree |
+| `last_at_least(l, r, value)` | O(log n) | Last position in [l, r] holding ≥ value, or -1 |
 
 ### stats.py
 | Function | Signature | Returns |
 |---|---|---|
-| `compute_stats` | `(result, packets, machines, P_full, H_ms, max_demod, ilp_opt?)` | `dict` |
+| `compute_stats` | `(result, packets, machines, P_full, H_ms, max_demod, ilp_opt?, ilp_proven?)` | `dict` |
 
 ### output_writer.py
 | Function | Signature | Returns |

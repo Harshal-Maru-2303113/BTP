@@ -2,7 +2,8 @@
     "network": {
         "num_channels": 8,
         "spreading_factors": [7, 8, 9, 10, 11, 12],
-        "hypercycle_duration_s": 100
+        "hypercycle_duration_s": 100,
+        "duty_cycle_limit": 0.01
     },
     "gateway": {
         "max_concurrent_demodulations": 8
@@ -13,7 +14,6 @@
         "periods_s": [10, 20, 50, 100],
         "priority_range": [1, 10],
         "seed": 42,
-        "eligible_sf_mode": "all",
         "deadline_slack_factor": 1.5
     },
     "lora_phy": {
@@ -25,7 +25,6 @@
         "low_data_rate_optimize": "auto"
     },
     "toa_mode": "real",
-    "time_resolution_ms": 1,
     "validation": {
         "run_ilp_comparison": false,
         "check_invariants": true
@@ -45,8 +44,7 @@
         "t_mcu_s": 0.05,
         "i_sens_a": 0.003,
         "t_sens_s": 0.1,
-        "t_rx_s": 0.03,
-        "mac_header_bytes": 13
+        "t_rx_s": 0.03
     },
     "cyclic_executive": {
         "enable_cyclic_mode": false,
@@ -54,7 +52,7 @@
         "minor_cycle_durations_s": null,
         "enable_packet_carryover": true,
         "max_carryover_cycles": 3,
-        "carryover_priority_boost": 1.5,
+        "carryover_priority_boost": 0.0,
         "deadline_mode": "period"
     }
 }

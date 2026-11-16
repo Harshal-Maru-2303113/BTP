@@ -18,6 +18,7 @@ def compute_stats(
     H_ms: int,
     max_demod: int,
     ilp_opt: Optional[int] = None,
+    ilp_proven: bool = False,
 ) -> Dict[str, Any]:
     """
     Compute comprehensive simulation statistics.
@@ -58,11 +59,13 @@ def compute_stats(
             target_makespan / ilp_opt if ilp_opt > 0 else float("inf")
         )
         stats["ilp_comparison"] = {
-            "ilp_optimal_makespan_ms": ilp_opt,
+            "ilp_makespan_ms": ilp_opt,
+            "ilp_proven_optimal": ilp_proven,
+            "compared_packets": len(result.phase1_packet_ids),
             "approx_machine_makespan_ms": target_makespan,
             "timeline_makespan_ms": result.makespan_ms,
             "empirical_approx_ratio": round(approx_ratio, 4),
-            "within_2x_guarantee": approx_ratio <= 2.0 + 1e-9,
+            "ratio_at_most_2": approx_ratio <= 2.0 + 1e-9,
         }
 
     # ---- Per-SF load distribution ---- #

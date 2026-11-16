@@ -14,7 +14,7 @@ Checked invariants
      - Medium loads stay in [w+1, 2w]
 4. Schedule validity:
      - Per-channel non-preemption (no overlaps on same machine)
-     - All finish times ≤ deadlines (for scheduled packets)
+     - Every start >= release, finish <= deadline, each packet scheduled once
      - Global demod occupancy ≤ max_demod at every instant
 """
 
@@ -60,7 +60,7 @@ def check_reduced_cost_optimality(
 
         # Backward edge: machine j → job i, cost = -C[i][j]
         rc_back = -C[i][j_assigned] - pi_mach[j_assigned] + pi_job[i]
-        if rc_back < -1:  # allow small rounding tolerance
+        if rc_back < -1e-9:
             raise InvariantError(
                 f"Negative backward reduced cost for job {i} on machine "
                 f"{j_assigned}: rc = {rc_back}"
@@ -73,7 +73,7 @@ def check_reduced_cost_optimality(
             if P[i][j] > w or P[i][j] >= INF:
                 continue
             rc_fwd = C[i][j] - pi_job[i] + pi_mach[j]
-            if rc_fwd < -1:
+            if rc_fwd < -1e-9:
                 raise InvariantError(
                     f"Negative forward reduced cost for job {i} → machine "
                     f"{j}: rc = {rc_fwd}"
@@ -112,7 +112,7 @@ def check_schedule_validity(
     """
     Validate the final schedule:
       1. Per-channel non-preemption
-      2. Deadline compliance
+      2. Release times, deadlines and single scheduling of each packet
       3. Global demod limit
     """
     errors: List[str] = []
@@ -134,8 +134,17 @@ def check_schedule_validity(
                     f"pkt {curr.packet_id} [{curr.start_time},{curr.finish_time})"
                 )
 
-    # ---- Deadline compliance ---- #
+    # ---- Release, deadline, and duplicate checks ---- #
+    seen_ids: set = set()
     for e in entries:
+        if e.packet_id in seen_ids:
+            errors.append(f"Pkt {e.packet_id}: scheduled more than once")
+        seen_ids.add(e.packet_id)
+        if e.start_time < e.release_time:
+            errors.append(
+                f"Pkt {e.packet_id}: start {e.start_time} < "
+                f"release {e.release_time}"
+            )
         if e.finish_time > e.deadline:
             errors.append(
                 f"Pkt {e.packet_id}: finish {e.finish_time} > "

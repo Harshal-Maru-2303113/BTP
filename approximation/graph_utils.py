@@ -63,7 +63,6 @@ def dijkstra_to_sinks(
         # Original: machine j_curr -> job i
         # Reversed: job i -> machine j_curr
         rc_back = -C[i][j_curr] - pi_mach[j_curr] + pi_job[i]
-        rc_back = max(0.0, rc_back)  # numerical safety clamp
         rev_adj[i].append((n + j_curr, rc_back))
 
         # Original: job i -> machine j
@@ -73,7 +72,6 @@ def dijkstra_to_sinks(
                 continue
             if P[i][j] <= w and P[i][j] < INF:
                 rc_fwd = C[i][j] - pi_job[i] + pi_mach[j]
-                rc_fwd = max(0.0, rc_fwd)
                 rev_adj[n + j].append((i, rc_fwd))
 
     heap: List[Tuple[float, int]] = []

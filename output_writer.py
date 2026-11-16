@@ -29,6 +29,7 @@ def write_schedule(result: ScheduleResult, path: str):
                 "machine_id": e.machine_id,
                 "sf": e.sf,
                 "channel": e.channel,
+                "release_time_ms": e.release_time,
                 "start_time_ms": e.start_time,
                 "finish_time_ms": e.finish_time,
                 "deadline_ms": e.deadline,

@@ -19,6 +19,7 @@ from approximation.graph_utils import (
     build_admissible_graph,
 )
 from approximation.blocking_flow import unsplittable_blocking_flow
+from validator.invariant_checker import check_reduced_cost_optimality
 
 
 def unsplittable_truemper(
@@ -28,6 +29,7 @@ def unsplittable_truemper(
     w: int,
     b: float,
     alpha: Optional[List[int]] = None,
+    check_invariants: bool = False,
 ) -> Optional[List[int]]:
     """
     Algorithm 2: Unsplittable-Truemper.
@@ -50,6 +52,8 @@ def unsplittable_truemper(
     alpha : Optional[List[int]]
         Optional initial assignment. If None, uses seed assignment
         where each job i is assigned to argmin_j P[i][j].
+    check_invariants : bool
+        Raise InvariantError on a negative reduced cost (slow, for tests).
 
     Returns
     -------
@@ -60,7 +64,7 @@ def unsplittable_truemper(
     if n == 0:
         return []
 
-    potential_cap = math.log(m) / math.log(b) if m > 1 else float("inf")
+    potential_cap = math.log(m) / math.log(b)
 
     # Initial assignment: each job to machine with minimum ToA among those with P[i][j] <= w
     if alpha is None:
@@ -108,13 +112,16 @@ def unsplittable_truemper(
         if not reachable_m_plus:
             return None  # No path from M⁺ to M⁻ -> OPT > w
 
-        # 4. Update potentials: π ← π + d
+        # 4. Update potentials: π ← π + d. Nodes that cannot reach a sink take the
+        # largest finite distance, otherwise edges into them get negative reduced cost.
+        d_max = max(d for d in d_job + d_mach if d < float("inf"))
         for i in range(n):
-            if d_job[i] < float("inf"):
-                pi_job[i] += d_job[i]
+            pi_job[i] += d_job[i] if d_job[i] < float("inf") else d_max
         for j in range(m):
-            if d_mach[j] < float("inf"):
-                pi_mach[j] += d_mach[j]
+            pi_mach[j] += d_mach[j] if d_mach[j] < float("inf") else d_max
+
+        if check_invariants:
+            check_reduced_cost_optimality(n, m, P, C, w, alpha, pi_job, pi_mach)
 
         # 5. Build admissible graph (edges with zero reduced costs)
         admissible_adj = build_admissible_graph(

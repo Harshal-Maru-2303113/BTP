@@ -1,5 +1,5 @@
 """
-LoRaWAN Energy Consumption Model and Exact Time-on-Air (ToA) Calculations.
+LoRaWAN Energy Consumption Model.
 
 References:
   1. Semtech SX1276/77/78/79 Datasheet §4.1.1.7 (Time-on-Air).
@@ -8,7 +8,7 @@ References:
   4. Bouguera et al., "Energy Consumption Model for Sensor Nodes Based on LoRa and LoRaWAN," Sensors 18(7):2104, 2018.
 
 Key Models:
-  - Exact Time-on-Air: incorporates 13-byte LoRaWAN MAC layer overhead (PL = 13 + N_FOpts + N_app).
+  - Time-on-Air comes from lorawan_toa (PL = 13 + N_FOpts + N_app).
   - Multi-state Class A cycle energy:
       E_cycle = V * sum(I_state * t_state)
       States: MCU active, Sensor read, Transmit (TX), Wait for RX1, RX1 window,
@@ -18,79 +18,7 @@ Key Models:
 import math
 from typing import List, Tuple, Dict, Optional
 from data_structures import Packet, Machine, INF
-
-
-def compute_phy_payload_len(app_payload_bytes: int, fopts_bytes: int = 0) -> int:
-    """
-    Calculate LoRaWAN PHY payload length (PL) in bytes:
-      PL = 13 + N_FOpts + N_app (for N_app > 0)
-         = 12 + N_FOpts         (for N_app == 0, FPort omitted)
-
-    13 bytes overhead:
-      - MHDR: 1 byte
-      - DevAddr: 4 bytes
-      - FCtrl: 1 byte
-      - FCnt: 2 bytes
-      - FPort: 1 byte
-      - MIC: 4 bytes
-    """
-    if app_payload_bytes > 0:
-        return 12 + fopts_bytes + 1 + app_payload_bytes  # 13 + fopts + app
-    return 12 + fopts_bytes
-
-
-def compute_semtech_toa_s(
-    phy_payload_bytes: int,
-    sf: int,
-    bw_hz: float = 125000.0,
-    coding_rate: int = 1,
-    preamble_symbols: int = 8,
-    crc_enabled: bool = True,
-    explicit_header: bool = True,
-) -> float:
-    """
-    Compute exact LoRaWAN Time-on-Air (seconds) according to Semtech SX1276 §4.1.1.7.
-
-    Validation Cases (BW=125kHz, CR=1, n_pre=8, crc=1, ih=0, PL=23 bytes):
-      SF7  -> 61.696 ms (0.061696 s)
-      SF12 -> 1482.752 ms (1.482752 s)
-    """
-    t_sym = (2.0 ** sf) / bw_hz
-
-    # Low data rate optimization is mandatory when symbol duration exceeds 16 ms
-    de = 1 if t_sym > 0.016 else 0
-    ih = 0 if explicit_header else 1
-    crc = 1 if crc_enabled else 0
-
-    numerator = 8 * phy_payload_bytes - 4 * sf + 28 + 16 * crc - 20 * ih
-    denominator = 4 * (sf - 2 * de)
-
-    if denominator <= 0:
-        n_payload = 8
-    else:
-        n_payload = 8 + max(
-            math.ceil(numerator / denominator) * (coding_rate + 4),
-            0
-        )
-
-    t_preamble = (preamble_symbols + 4.25) * t_sym
-    t_payload = n_payload * t_sym
-    return t_preamble + t_payload
-
-
-def compute_semtech_toa_ms(
-    phy_payload_bytes: int,
-    sf: int,
-    bw_hz: float = 125000.0,
-    coding_rate: int = 1,
-    preamble_symbols: int = 8,
-    crc_enabled: bool = True,
-    explicit_header: bool = True,
-) -> float:
-    """Compute exact Time-on-Air in milliseconds."""
-    return compute_semtech_toa_s(
-        phy_payload_bytes, sf, bw_hz, coding_rate, preamble_symbols, crc_enabled, explicit_header
-    ) * 1000.0
+from lorawan_toa import compute_phy_payload_len, compute_toa_ms
 
 
 def compute_class_a_cycle_energy(
@@ -111,6 +39,9 @@ def compute_class_a_cycle_energy(
     bw_hz: float = 125000.0,
     coding_rate: int = 1,
     preamble_symbols: int = 8,
+    crc_enabled: bool = True,
+    explicit_header: bool = True,
+    ldr_mode: str = "auto",
 ) -> Tuple[float, float, float, float]:
     """
     Compute Class A operational cycle energy, transmit energy, average current, and battery life.
@@ -135,9 +66,10 @@ def compute_class_a_cycle_energy(
         i_avg_a: Average current draw in Amperes
     """
     pl_phy = compute_phy_payload_len(app_payload_bytes, fopts_bytes)
-    t_tx = compute_semtech_toa_s(
-        pl_phy, sf, bw_hz, coding_rate, preamble_symbols
-    )
+    t_tx = compute_toa_ms(
+        pl_phy, sf, bw_hz, coding_rate, preamble_symbols,
+        crc_enabled, explicit_header, ldr_mode,
+    ) / 1000.0
 
     # Class A timeline states:
     # 1. MCU wake & processing
@@ -257,6 +189,9 @@ def compute_energy_matrix(
                     bw_hz=bw_hz,
                     coding_rate=coding_rate,
                     preamble_symbols=preamble_symbols,
+                    crc_enabled=phy.crc_enabled,
+                    explicit_header=phy.explicit_header,
+                    ldr_mode=phy.low_data_rate_optimize,
                 )
                 cache[key] = e_cycle_j * 1000.0  # Convert to millijoules (mJ)
 

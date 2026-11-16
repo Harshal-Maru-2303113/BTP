@@ -46,6 +46,7 @@ class ScheduleEntry:
     deadline_met: bool
     sf: int
     channel: int
+    release_time: int        # ms
 
 
 @dataclass
@@ -58,9 +59,8 @@ class ScheduleResult:
     approx_ratio_w: int = 0      # the w* found by binary search
     feasible: bool = False
     energy_stats: dict = field(default_factory=dict) # Phase 1.5 energy metrics
-
-    def add_entry(self, entry: ScheduleEntry):
-        self.entries.append(entry)
+    # Packets in the last Phase 1 run: load <= 2 * w* <= 2 * OPT holds for THIS set.
+    phase1_packet_ids: List[int] = field(default_factory=list)
 
     def add_drop(self, packet_id: int):
         self.dropped_packet_ids.append(packet_id)
@@ -81,42 +81,3 @@ class CyclicScheduleResult(ScheduleResult):
     minor_cycle_durations_ms: List[int] = field(default_factory=list)  # explicit list of frame durations
     is_homogeneous: bool = True
     carryover_stats: dict = field(default_factory=dict)
-
-
-@dataclass
-class AlgorithmState:
-    """
-    Internal mutable state for the 2-approximation algorithm.
-    Kept separate so functions can remain mostly pure.
-    """
-    n: int                          # number of jobs (packets)
-    m: int                          # number of machines
-    alpha: List[int]                # alpha[i] = machine index for job i
-    pi_job: List[int]               # potential for each job node
-    pi_mach: List[int]              # potential for each machine node
-    loads: List[int]                # loads[j] = total ToA on machine j
-    w: int                          # current candidate makespan parameter
-
-    # Precomputed constants
-    b: float = 1.0                  # rounding base  = 1 + 1/m
-    log_b_m: float = 0.0           # log_b(m) – potential ceiling
-
-    def compute_loads(self, P: List[List[int]]):
-        """Recompute loads from assignment and ToA matrix."""
-        self.loads = [0] * self.m
-        for i in range(self.n):
-            j = self.alpha[i]
-            self.loads[j] += P[i][j]
-
-    def get_M_plus(self) -> List[int]:
-        """Overloaded machines: load >= 2w + 1."""
-        return [j for j in range(self.m) if self.loads[j] >= 2 * self.w + 1]
-
-    def get_M_zero(self) -> List[int]:
-        """Medium machines: w + 1 <= load <= 2w."""
-        return [j for j in range(self.m)
-                if self.w + 1 <= self.loads[j] <= 2 * self.w]
-
-    def get_M_minus(self) -> List[int]:
-        """Underloaded machines (sinks): load <= w."""
-        return [j for j in range(self.m) if self.loads[j] <= self.w]

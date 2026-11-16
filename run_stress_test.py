@@ -9,7 +9,7 @@ Tests the GMW Combinatorial 2-Approximation Algorithm against heuristic baseline
   - Max-Min Heuristic (Ibarra & Kim 1977)
 
 Across 5 comprehensive test suites:
-  Suite 1: Scaled LoRaWAN Density (N = 25 to 400 devices, n = 142 to 1840 packets)
+  Suite 1: Scaled LoRaWAN Density (N = 25 to 400 devices)
   Suite 2: Graham's List-Scheduling Worst-Case (m = 4, 8, 16, 32, 48 machines)
   Suite 3: Min-Min Job Starvation / Bottleneck Contention (unrelated channels)
   Suite 4: Max-Min Machine Heterogeneity Trap (asymmetric SF capabilities)
@@ -34,6 +34,7 @@ from lorawan_toa import compute_toa_matrix, compute_cost_matrix
 from approximation.binary_search import find_2approx_assignment
 from approximation.graph_utils import compute_loads
 from baselines import run_all_baselines
+from validator.bruteforce_comparator import theoretical_lower_bound
 
 
 def solve_instance(P: List[List[int]], m: int, n: int, H_ms: Optional[int] = None) -> Dict[str, Any]:
@@ -52,6 +53,9 @@ def solve_instance(P: List[List[int]], m: int, n: int, H_ms: Optional[int] = Non
     t_2a = time.time() - t0
     ms_2a = max(compute_loads(n, m, P, alpha_2a)) if alpha_2a else None
 
+    # w* <= OPT and the analytic bound <= OPT, so ratios are upper bounds on ratio to OPT.
+    lower_bound = max(w_star, theoretical_lower_bound(n, m, P))
+
     # Baselines
     t0 = time.time()
     base_res = run_all_baselines(n, m, P)
@@ -61,9 +65,10 @@ def solve_instance(P: List[List[int]], m: int, n: int, H_ms: Optional[int] = Non
         "n": n,
         "m": m,
         "w_star": w_star,
+        "lower_bound": lower_bound,
         "2_approx": {
             "makespan": ms_2a,
-            "ratio_to_w_star": round(ms_2a / w_star, 3) if (ms_2a and w_star > 0) else None,
+            "ratio_to_lb": round(ms_2a / lower_bound, 3) if ms_2a else None,
             "time_s": round(t_2a, 4),
             "feasible": ms_2a is not None,
         },
@@ -76,7 +81,7 @@ def solve_instance(P: List[List[int]], m: int, n: int, H_ms: Optional[int] = Non
         feas = b_data["feasible"]
         result["baselines"][name] = {
             "makespan": ms if feas else None,
-            "ratio_to_w_star": round(ms / w_star, 3) if (feas and w_star > 0) else None,
+            "ratio_to_lb": round(ms / lower_bound, 3) if feas else None,
             "feasible": feas,
         }
 
@@ -114,7 +119,7 @@ def run_suite_2_graham_anomalies() -> List[Dict[str, Any]]:
     """
     Suite 2: Graham (1966) Worst-Case List-Scheduling Instances.
     Identical machines: m*(m-1) jobs of size 1, followed by 1 job of size m.
-    Theoretical lower bound for Greedy: (2 - 1/m) * OPT.
+    Greedy reaches (2 - 1/m) * OPT on this instance.
     """
     machine_counts = [4, 8, 16, 32, 48]
     suite_results = []
@@ -253,33 +258,34 @@ def print_suite_table(title: str, results: List[Dict[str, Any]]):
     print(f"\n{'='*90}")
     print(f"  {title}")
     print(f"{'='*90}")
-    hdr = f"{'Instance / Configuration':<36} {'w* (ms)':>8} {'2-Approx':>10} {'Greedy LL':>11} {'Min-Min':>10} {'Max-Min':>10} {'Random':>10}"
+    hdr = f"{'Instance / Configuration':<36} {'LB (ms)':>8} {'2-Approx':>10} {'Greedy LL':>11} {'Min-Min':>10} {'Max-Min':>10} {'Random':>10}"
     print(hdr)
     print("─" * len(hdr))
 
     for r in results:
         tname = r["test_name"]
-        w_star = r["w_star"]
+        lower_bound = r["lower_bound"]
         a2 = r["2_approx"]
-        a2_str = f"{a2['makespan']} ({a2['ratio_to_w_star']:.2f}x)" if a2["feasible"] else "FAIL"
+        a2_str = f"{a2['makespan']} ({a2['ratio_to_lb']:.2f}x)" if a2["feasible"] else "FAIL"
 
         b = r["baselines"]
         gll = b["Greedy Least-Loaded"]
-        gll_str = f"{gll['makespan']} ({gll['ratio_to_w_star']:.2f}x)" if gll["feasible"] else "FAIL"
+        gll_str = f"{gll['makespan']} ({gll['ratio_to_lb']:.2f}x)" if gll["feasible"] else "FAIL"
 
         mmin = b["Min-Min"]
-        mmin_str = f"{mmin['makespan']} ({mmin['ratio_to_w_star']:.2f}x)" if mmin["feasible"] else "FAIL"
+        mmin_str = f"{mmin['makespan']} ({mmin['ratio_to_lb']:.2f}x)" if mmin["feasible"] else "FAIL"
 
         mmax = b["Max-Min"]
-        mmax_str = f"{mmax['makespan']} ({mmax['ratio_to_w_star']:.2f}x)" if mmax["feasible"] else "FAIL"
+        mmax_str = f"{mmax['makespan']} ({mmax['ratio_to_lb']:.2f}x)" if mmax["feasible"] else "FAIL"
 
         rnd = b["Random Assignment"]
-        rnd_str = f"{rnd['makespan']} ({rnd['ratio_to_w_star']:.1f}x)" if rnd["feasible"] else "FAIL"
+        rnd_str = f"{rnd['makespan']} ({rnd['ratio_to_lb']:.1f}x)" if rnd["feasible"] else "FAIL"
 
-        print(f"{tname:<36} {w_star:>8} {a2_str:>10} {gll_str:>11} {mmin_str:>10} {mmax_str:>10} {rnd_str:>10}")
+        print(f"{tname:<36} {lower_bound:>8} {a2_str:>10} {gll_str:>11} {mmin_str:>10} {mmax_str:>10} {rnd_str:>10}")
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     print("=" * 90)
     print("  MULTIPLE INPUT STRESS TESTING — ALGORITHM WORST-CASE EVALUATION")
     print("=" * 90)

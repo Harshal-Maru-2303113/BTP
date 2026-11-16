@@ -21,6 +21,7 @@ def find_2approx_assignment(
     C: List[List[int]],
     b: float,
     H_ms: Optional[int] = None,
+    check_invariants: bool = False,
 ) -> Tuple[Optional[List[int]], int]:
     """
     Binary search + Unsplittable-Truemper to find assignment with
@@ -49,32 +50,18 @@ def find_2approx_assignment(
         return [], 0
 
     # ---- Compute binary search bounds ---- #
-    # w_min: each job must be assigned to at least one machine
+    # w_min: every job needs a machine, and OPT >= average minimum load.
+    # w_max: all jobs on their fastest machines has load <= sum_min, so OPT <= sum_min.
     min_toas = []
-    max_toas = []
     for i in range(n):
-        row_min = INF
-        row_max = 0
-        for j in range(m):
-            if P[i][j] < INF:
-                row_min = min(row_min, P[i][j])
-                row_max = max(row_max, P[i][j])
+        row_min = min(P[i])
         if row_min >= INF:
             return None, 0  # Infeasible: job i has no usable machine
         min_toas.append(row_min)
-        max_toas.append(row_max)
 
     sum_min = sum(min_toas)
     w_min = max(max(min_toas), math.ceil(sum_min / m))
-
-    # Tight upper bound: average min-ToA load plus maximum possible job duration
-    # This upper bound guarantees an assignment exists if the system is balanceable.
-    w_max_tight = math.ceil(sum_min / m) + max(max_toas)
-    
-    if H_ms is not None:
-        w_max = min(H_ms, w_max_tight * 2)
-    else:
-        w_max = w_max_tight * 2
+    w_max = sum_min if H_ms is None else min(H_ms, sum_min)
 
     # Ensure w_max >= w_min
     w_max = max(w_min, w_max)
@@ -88,7 +75,7 @@ def find_2approx_assignment(
         mid = (lo + hi) // 2
 
         # Run Unsplittable-Truemper for candidate bound mid
-        result = unsplittable_truemper(n, m, P, C, mid, b)
+        result = unsplittable_truemper(n, m, P, C, mid, b, check_invariants=check_invariants)
 
         if result is not None:
             # Success: all loads ≤ 2·mid

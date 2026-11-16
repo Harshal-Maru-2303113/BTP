@@ -10,7 +10,7 @@
 
 - Search over candidate makespan `w` in `[w_min, w_max]`
 - `w_min = max(max_i min_j P[i][j], ceil(sum(min_j P[i][j]) / m))`
-- `w_max = min(H_ms, (ceil(sum_min / m) + max(max_toas)) * 2)` (clamped to hypercycle duration)
+- `w_max = min(H_ms, sum(min_j P[i][j]))`: all jobs on their fastest machines have load at most this sum, so it bounds OPT
 - For each candidate `w`, call Unsplittable-Truemper
 - If Truemper succeeds (M⁺ = ∅): record best and try lower w
 - If Truemper fails: OPT ≥ w + 1, try higher w
@@ -27,7 +27,7 @@
   3. If any M⁺ potential ≥ log_b(m) → **fail** (OPT ≥ w+1)
   4. Run **Dijkstra** on reversed residual graph (reduced costs) to find shortest distances to M⁻
   5. If no M⁺ machine reaches M⁻ → **fail**
-  6. Update potentials: π ← π + d
+  6. Update potentials: π ← π + d. Nodes that cannot reach a sink add the largest finite d, which keeps reduced costs ≥ 0
   7. Build **admissible graph** (zero reduced cost edges)
   8. Restrict to subgraph reachable from M⁺_min (lowest-potential M⁺ machines)
   9. Call **Unsplittable-Blocking-Flow** on this subgraph
@@ -57,23 +57,15 @@
 
 ---
 
-### Phase 1.5: Energy-Optimal Capacity-Constrained Downshifting (`energy_optimizer.py`)
+### Phase 1.5: Capacity-Constrained Energy Downshifting (`energy_optimizer.py`)
 
-**Goal**: Minimize total fleet radio energy consumption $\sum_i E[i][\alpha(i)]$ by downshifting packets from higher spreading factors to lower spreading factors, **subject to preserving the 2-approximation makespan upper bound**.
+**Goal**: Lower total radio energy $\sum_i E[i][\alpha(i)]$ by moving packets to lower spreading factors, **subject to keeping the makespan bound**.
 
-- **Energy Gradient**: Transmitting at higher SF requires exponentially more airtime ($T_{\text{sym}} = 2^{\text{SF}}/\text{BW}$) and energy ($E_{\text{SF12}} \approx 8.5\times E_{\text{SF7}}$).
-- **Core Optimization Mechanics**:
-  1. Determine machine capacity ceiling: $\text{cap}_j = 2 w^* \le 2 \cdot \text{OPT}(P)$ (clamped to $H$).
-  2. For each packet $i$ on machine $j = \alpha(i)$ with $\text{SF} > 7$:
-     - Evaluate all feasible lower-SF machines $j'$ where $P[i][j'] \le w^*$.
-     - Verify capacity constraint: $\delta_{j'} + P[i][j'] \le 2 w^*$.
-     - Compute energy reduction: $\Delta E = E[i][j] - E[i][j'] > 0$.
-  3. Greedily execute highest-$\Delta E$ downshifts while dynamically updating machine loads $\delta_j \leftarrow \delta_j - P[i][j]$ and $\delta_{j'} \leftarrow \delta_{j'} + P[i][j']$.
-  4. Perform secondary load-leveling across channels within the same SF.
-- **Provable Invariant**: Because every transition maintains $\delta_k \le 2 w^*$, the maximum load under $\alpha^*$ unconditionally satisfies:
-  $$\max_{k \in \mathcal{M}} \delta_k \le 2 w^* \le 2 \cdot \text{OPT}(P)$$
-  The 2-approximation theorem and upper bound proof remain **100% intact**.
-- **Downstream Benefit for Phase 2**: Lower SF transmissions have vastly shorter ToA, freeing timeline slots, drastically reducing demodulator contention $\Omega(t) \le 8$, and decreasing drop rates in Phase 3.
+- Considers each packet and each target machine $j'$ with $P[i][j'] \le w^*$ and $\delta_{j'} + P[i][j'] \le \min(2w^*, H)$.
+- Applies moves with $\Delta E > 0$, largest first, updating loads as it goes.
+- Same-SF moves with equal energy level the load when the gain is over 10 ms. They are counted as `rebalance_moves` and save no energy.
+- **Invariant**: every move keeps the target load ≤ $2w^*$, and it lowers the source load, so $\max_k \delta_k \le 2w^* \le 2 \cdot \text{OPT}$.
+- **Effect**: Phase 1 starts each job on its fastest machine, so little is left to save. On the benchmark: 3 downshifts, 120 rebalances, 22.4 mJ saved (0.4%). Greedy moves give no optimality guarantee for energy.
 
 ---
 
@@ -81,19 +73,20 @@
 
 **Goal**: Place packets on the timeline respecting release times, deadlines, per-channel non-preemption, and the 8-demod constraint.
 
-- Group packets by assigned machine; sort each group by deadline (EDF)
+- Group packets by assigned machine
+- Each machine runs non-preemptive EDF: among packets already released at its cursor, the earliest deadline goes next; if none is released, the earliest release goes next
 - Use a **min-heap** to interleave placement across all machines (earliest start first)
 - For each packet:
-  1. Compute start = max(channel_cursor, release_time)
-  2. Query **segment tree** for peak demod occupancy in [start, finish-1]
-  3. If peak ≥ 8: scan forward to find a clear window (demod-aware shifting)
-  4. If no clear window found within hypercycle → **demod violator**
-  5. Check deadline: if finish > deadline or finish > H → **deadline violator**
-  6. Otherwise: place packet, update segment tree with range_add, advance cursor
+  1. Compute start = max(cursor, release_time)
+  2. If the window holds a full slot, `last_at_least` returns the last one and start jumps past it
+  3. If no start finishes by min(deadline, H), **repair**: move to the machine with the earliest feasible finish among those with P ≤ w* and load + P ≤ min(2w*, H)
+  4. If no machine works, the packet is a **violator**
+  5. Otherwise: place packet, update segment tree with range_add, advance cursor
 
 The **segment tree** (`segment_tree.py`) is a max segment tree with lazy propagation:
 - `range_add(l, r, val)` — increment every slot in [l, r]
 - `range_max(l, r)` — query maximum in [l, r]
+- `last_at_least(l, r, v)` — last position in [l, r] holding at least v
 - Size: H_ms = 100,000 slots (one per millisecond)
 
 ---
@@ -102,10 +95,11 @@ The **segment tree** (`segment_tree.py`) is a max segment tree with lazy propaga
 
 **Goal**: Remove infeasible packets while preserving the most important ones.
 
-- If Phase 2 identifies violators: drop the lowest-priority offender
-- Drop ordering: `(lowest priority, latest deadline, highest ID)` — this means less important, less urgent packets are dropped first
-- After dropping, **retry Phase 2** with the pruned assignment (no need to re-run Phase 1!)
-- If makespan > H (from Phase 1): drop lowest-priority candidate and re-run Phase 1
+- If Phase 2 reports violators, drop the lowest by `(priority, -deadline, id)` among the violators and the scheduled packets that block them
+- A blocker is a scheduled packet that overlaps the violator's window on a machine the violator could use, or on any machine if all demod paths are full in that window
+- After dropping, **retry Phase 2** with the pruned assignment, without re-running Phase 1
+- If makespan > H after Phase 1: drop the lowest-priority candidate and re-run Phase 1
+- This is a heuristic: it does not guarantee a maximal scheduled set
 
 ---
 
@@ -120,12 +114,12 @@ The **segment tree** (`segment_tree.py`) is a max segment tree with lazy propaga
 2. **Carryover Queue with Slack Viability**:
    - For periodic LoRaWAN sensor traffic, $D_i = r_i + T_i$.
    - When $T_i > \tau_k$, a packet dropped in frame $k$ has valid remaining slack.
-   - It is carried over to frame $k+1$ if and only if $t_{k+1} + \min_j p_{ij} \le D_i$, $\text{hops} < h_{\max}$, and $t_{k+1} < H$.
+   - It is carried over to frame $k+1$ if and only if $t_{k+1} + \min_j p_{ij} \le D_i$, $\text{hops} + 1 \le h_{\max}$, and $t_{k+1} < H$.
    - Packets failing this check are unrecoverable hard drops.
 3. **Priority Escalation**:
    - Carried packets receive boosted priority: $\Pi'_i = \Pi_i + \text{hops} \cdot \Delta_{\Pi}$ to prevent starvation and bound latency.
-4. **Unconditional 2-Approximation Preservation**:
-   - In every minor frame $k$, Phase 1 and Phase 1.5 run on candidate set $\mathcal{J}^{(k)}$ over frame horizon $\tau_k$, ensuring $C_{\max}^{(k)} \le 2 w_k^* \le 2 \cdot \text{OPT}_k \le \tau_k$.
+4. **2-Approximation in Each Frame**:
+   - In every minor frame $k$, $C_{\max}^{(k)} \le 2 w_k^* \le 2 \cdot \text{OPT}_k$, where $\text{OPT}_k$ covers the last Phase 1 run in that frame. $C_{\max}^{(k)} \le \tau_k$ comes from the scheduler's drop check, not from the bound.
    - Since frame windows $[t_k, t_{k+1})$ are temporally disjoint, per-channel non-preemption and gateway demodulation occupancy $\Omega(t) \le 8$ hold globally over all $t \in [0, H]$.
 
 ---
@@ -143,8 +137,8 @@ This logarithmic transform converts multiplicative gains into additive costs, en
 
 ## Key Invariants Maintained by the Algorithm
 
-1. **Assignment feasibility**: P[i][α(i)] ≤ w for all jobs i
-2. **Reduced-cost optimality**: c^π(u,v) ≥ 0 for all residual edges
+1. **Assignment feasibility**: P[i][α(i)] ≤ w for all jobs i (checked when `check_invariants` is on)
+2. **Reduced-cost optimality**: c^π(u,v) ≥ 0 for all residual edges (checked when `check_invariants` is on)
 3. **Load partition**: After blocking flow, M⁻ loads ↑, M⁰ stays in [w+1, 2w], M⁺ loads ↓
 4. **Path gain invariant**: γ(W) ≥ 1 for all paths from M⁺ to any machine (proved via potentials from M⁺_min)
 5. **Lower bound certificate**: If Truemper fails → OPT ≥ w + 1
@@ -161,7 +155,9 @@ This logarithmic transform converts multiplicative gains into additive costs, en
 | Truemper (outer loop) | O(m²·A·log m) |
 | Binary search | O(log Δw) calls |
 | **Phase 1 total** | **O(m²·A·log m·log Δw)** |
-| Phase 2 single pass | O(n·(log n + log m + log H)) |
-| Phase 3 (k drops) | O(k·n·(log m + log H)) |
-| **For fixed m=48** | **O(n·log Δw + n²·log H)** |
+| Phase 2 single pass, worst case | O(H + n² + m·n²·log H) |
+| Phase 2 single pass, no congestion or repair | O(H + n² + n·log H) |
+| Phase 3 (k drops) | k × Phase 2 pass |
+| **For fixed m=48** | **O(n·log Δw + (k+1)·(H + n²·log H))** |
 
+log Δw grows with n, and measured Phase 1 time grows with a log-log slope of about 1.7 on the benchmark traffic.

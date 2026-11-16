@@ -8,6 +8,7 @@ Operations
 ----------
 range_add(l, r, val)   – add *val* to every element in [l, r]
 range_max(l, r)        – return max element in [l, r]
+last_at_least(l, r, v) – return the last position in [l, r] holding >= v
 """
 
 
@@ -79,7 +80,23 @@ class SegmentTree:
         r = min(r, self.n - 1)
         return self._query(1, 0, self.n - 1, l, r)
 
-    def reset(self):
-        """Zero out the entire tree."""
-        self.tree = [0] * (4 * self.n)
-        self.lazy = [0] * (4 * self.n)
+    def last_at_least(self, l: int, r: int, value: int) -> int:
+        """Return the largest position in [l, r] holding >= value, or -1."""
+        l = max(l, 0)
+        r = min(r, self.n - 1)
+        if l > r:
+            return -1
+        return self._last(1, 0, self.n - 1, l, r, value)
+
+    def _last(self, node: int, start: int, end: int,
+              l: int, r: int, value: int) -> int:
+        if r < start or end < l or self.tree[node] < value:
+            return -1
+        if start == end:
+            return start
+        self._push_down(node)
+        mid = (start + end) // 2
+        right = self._last(2 * node + 1, mid + 1, end, l, r, value)
+        if right >= 0:
+            return right
+        return self._last(2 * node, start, mid, l, r, value)

@@ -27,7 +27,9 @@ python main.py [OPTIONS]
 | Flag | Long Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `-c` | `--config` | `string` | `config.json` | Path to the JSON configuration file. |
-| | `--ilp` | `flag` | `False` | Run the exact optimal solver (Branch-and-Bound / PuLP) to benchmark the 2-approximation makespan. |
+| `-y` | `--cyclic` | `flag` | `False` | Enable cyclic executive mode. |
+| | `--certify` | `flag` | `False` | Print the proven lower bound on OPT against H and exit without scheduling. |
+| | `--ilp` | `flag` | `False` | Run the ILP solver (PuLP, or Branch-and-Bound if no solver) to benchmark the 2-approximation makespan. Reports whether optimality was proven. |
 | `-v` | `--verbose` | `flag` | `False` | Enable verbose diagnostic logging (per-SF ToA values, detailed progress). |
 
 ### Example Invocations
@@ -56,7 +58,8 @@ The entire simulation is parameterized through `config.json`. Below is the compl
     "network": {
         "num_channels": 8,
         "spreading_factors": [7, 8, 9, 10, 11, 12],
-        "hypercycle_duration_s": 100
+        "hypercycle_duration_s": 100,
+        "duty_cycle_limit": 0.01
     },
     "gateway": {
         "max_concurrent_demodulations": 8
@@ -67,7 +70,6 @@ The entire simulation is parameterized through `config.json`. Below is the compl
         "periods_s": [10, 20, 50, 100],
         "priority_range": [1, 10],
         "seed": 42,
-        "eligible_sf_mode": "all",
         "deadline_slack_factor": 1.5
     },
     "lora_phy": {
@@ -79,7 +81,6 @@ The entire simulation is parameterized through `config.json`. Below is the compl
         "low_data_rate_optimize": "auto"
     },
     "toa_mode": "real",
-    "time_resolution_ms": 1,
     "validation": {
         "run_ilp_comparison": false,
         "check_invariants": true
@@ -87,6 +88,11 @@ The entire simulation is parameterized through `config.json`. Below is the compl
     "output": {
         "schedule_file": "output/schedule.json",
         "stats_file": "output/stats.json"
+    },
+    "energy": { "...": "see repo_docs/06_CONFIGURATION_REFERENCE.md" },
+    "cyclic_executive": {
+        "...": "see repo_docs/06_CONFIGURATION_REFERENCE.md",
+        "deadline_mode": "period"
     }
 }
 ```
@@ -95,15 +101,17 @@ The entire simulation is parameterized through `config.json`. Below is the compl
 
 #### `network`
 * **`num_channels`** (`int`, default: `8`):
-  Number of orthogonal carrier frequency channels (N_ch). Standard multi-channel LoRaWAN gateways (e.g., Semtech SX1301/SX1302) support 8 concurrent radio channels.
+  Number of orthogonal carrier frequency channels (N_ch).
 * **`spreading_factors`** (`List[int]`, default: `[7, 8, 9, 10, 11, 12]`):
   List of supported spreading factors (N_sf). LoRa supports SF7 through SF12.
 * **`hypercycle_duration_s`** (`int` or `float`, default: `100`):
   Duration of the scheduling hypercycle H in seconds. Converted internally to integer milliseconds (H_ms = H × 1000 = 100,000 ms).
+* **`duty_cycle_limit`** (`float` or `null`, default in `config.json`: `0.01`):
+  Largest allowed ToA / period per device. A machine that breaks it gets `p_ij = INF`. A device whose payload breaks it at its sampled period, even at the fastest SF, uses the next legal period. `null` disables the rule. The 1% value applies to the EU868 868.0–868.6 MHz sub-band.
 
 #### `gateway`
 * **`max_concurrent_demodulations`** (`int`, default: `8`):
-  Maximum number of simultaneous packet receptions (N_demod_max) the gateway baseband DSP can process concurrently across all channels. Hardware limit for SX1301/SX1302 chips.
+  Maximum number of simultaneous packet receptions (N_demod_max) across all channels. This is a modelling choice: Semtech lists 10 programmable parallel paths for the SX1301 (8 of them multi-SF LoRa) and more demodulators for the SX1302.
 
 #### `traffic`
 * **`num_end_devices`** (`int`, default: `50`):
@@ -116,14 +124,9 @@ The entire simulation is parameterized through `config.json`. Below is the compl
   Interval [Π_min, Π_max] from which device priorities are uniformly sampled. Higher numbers denote higher priority.
 * **`seed`** (`int`, default: `42`):
   RNG seed for deterministic, reproducible traffic generation.
-* **`eligible_sf_mode`** (`string`, default: `"all"`):
-  Controls which SFs an end-device is eligible to transmit on:
-  * `"all"`: Device can use any SF in [7, 12].
-  * `"fastest"`: Device is restricted to SF7 only.
-  * `"random"`: Device is assigned a random subset of SFs.
 * **`deadline_slack_factor`** (`float`, default: `1.5`):
-  Multiplier applied to the minimum feasible ToA to define relative packet deadlines:
-  `Deadline = r_i + ceil(1.5 × min_j(p_ij))`
+  Multiplier used only when `cyclic_executive.deadline_mode` is `"slack"`:
+  `Deadline = r_i + floor(1.5 × min_j(p_ij))`. The default `"period"` mode uses `Deadline = r_i + T_i`.
 
 #### `lora_phy` (LoRa Physical Layer)
 * **`bandwidth_hz`** (`int`, default: `125000`):
@@ -140,23 +143,21 @@ The entire simulation is parameterized through `config.json`. Below is the compl
   Whether the 16-bit payload CRC is appended.
 * **`explicit_header`** (`bool`, default: `true`):
   Whether explicit header mode is enabled (`IH = 0`).
-* **`low_data_rate_optimize`** (`string` or `bool`, default: `"auto"`):
+* **`low_data_rate_optimize`** (`string`, default: `"auto"`):
   Low Data Rate Optimization (LDRO):
   * `"auto"`: Automatically enabled when symbol duration T_sym > 16 ms (SF11 and SF12 at 125 kHz BW).
-  * `true` / `false`: Explicitly force enabled/disabled.
+  * `"on"` / `"off"`: Explicitly force enabled/disabled.
 
-#### `toa_mode` & `time_resolution_ms`
+#### `toa_mode`
 * **`toa_mode`** (`string`, default: `"real"`):
-  * `"real"`: Calculates exact airtime using Semtech SX1276 mathematical equations.
-  * `"synthetic"`: Assigns pre-configured synthetic processing times for testing.
-* **`time_resolution_ms`** (`int`, default: `1`):
-  Integer millisecond time discretization quantum.
+  * `"real"`: Calculates airtime using the Semtech SX1276 equations, with the 13-byte LoRaWAN header added to the payload.
+  * `"synthetic"`: ToA = 50 × 2^(SF-7) ms, for testing.
 
 #### `validation`
 * **`run_ilp_comparison`** (`bool`, default: `false`):
-  If `true`, executes Branch-and-Bound solver to compute exact optimum makespan.
+  If `true`, runs the ILP solver on the packets of the last Phase 1 run. Not available in cyclic mode.
 * **`check_invariants`** (`bool`, default: `true`):
-  If `true`, validates non-preemption, deadline compliance, and peak demodulation ≤ 8 after scheduling.
+  If `true`, validates non-preemption, release and deadline compliance, single scheduling of each packet, and peak demodulation after scheduling. `main.py` exits with code 1 and writes no output if this fails.
 
 #### `output`
 * **`schedule_file`** (`string`, default: `"output/schedule.json"`): Output path for the detailed packet schedule.
@@ -197,7 +198,7 @@ Each machine M_j operates as an independent, non-preemptive communication resour
 
 ### End-Device Profile
 For each device d in {0, ..., N_dev - 1}, the generator samples:
-1. **Period** T_d: Sampled uniformly from `periods_s` (filtered to divisors of H).
+1. **Period** T_d: Sampled uniformly from `periods_s` (filtered to divisors of H), then raised to the next legal period if the duty-cycle limit requires it.
 2. **Payload Size** L_d: Sampled uniformly from `payload_sizes_bytes`.
 3. **Priority** Π_d: Sampled uniformly from `[priority_range[0], priority_range[1]]`.
 
@@ -210,18 +211,18 @@ K_d = H / T_d  (packet instances)
 For the k-th instance (k = 0, 1, ..., K_d - 1):
 * **Release Time (r_i):**
   `r_i = k · T_d × 1000 ms`
-* **Relative Deadline (D_i):**
-  `D_i = min(r_i + ceil(slack_factor × min_j(p_ij)), H_ms)`
+* **Absolute Deadline (D_i):**
+  `D_i = r_i + T_d` in period mode; `D_i = min(r_i + floor(slack_factor × min_j(p_ij)), r_i + T_d, H_ms)` in slack mode.
 * **Priority (Π_i):** Inherited from parent device.
 * **Payload (L_i):** Inherited from parent device.
 
 ### Default Traffic Workload Summary
-With 50 end-devices, H = 100 s, and periods {10, 20, 50, 100} s:
+With 50 end-devices, seed 42, H = 100 s, the 1% duty cycle, and periods {10, 20, 50, 100} s:
 * 10s period: generates 10 instances per device
 * 20s period: generates 5 instances per device
 * 50s period: generates 2 instances per device
 * 100s period: generates 1 instance per device
-* **Total generated packets:** n = 234 packets.
+* **Total generated packets:** n = 224 packets (234 with `duty_cycle_limit: null`).
 
 ---
 
@@ -244,6 +245,7 @@ T_preamble = (N_preamble + 4.25) × T_sym
 N_payload = 8 + max(ceil((8 · L_i - 4 · SF + 28 + CRC - 20 · IH) / (4 · (SF - 2 · DE))) · (CR + 4), 0)
 ```
 where:
+* `L_i` is the PHY payload: application bytes + 13 bytes of LoRaWAN header
 * `CRC = 16` (if `crc_enabled`), else `0`
 * `IH = 0` (explicit header enabled)
 * `CR = 1` (coding rate 4/5)
@@ -254,18 +256,20 @@ where:
 p_ij = ceil((T_preamble + N_payload × T_sym) × 1000) ms
 ```
 
-If packet J_i cannot be scheduled on machine M_j (e.g., SF not eligible or p_ij > D_i - r_i), `p_ij = INF` (represented as `10**18`).
+If `p_ij` breaks the duty-cycle limit for the packet's period, `p_ij = INF` (represented as `10**18`). Deadlines do not set INF; Phase 2 handles them.
 
 ### Representative Time-on-Air Values (125 kHz Bandwidth, CR 4/5)
 
-| SF | Symbol Time (T_sym) | 10 Bytes | 20 Bytes | 30 Bytes | 50 Bytes |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| **SF7** | 1.024 ms | 41.2 ms | 61.7 ms | 72.0 ms | 102.7 ms |
-| **SF8** | 2.048 ms | 72.2 ms | 102.9 ms | 123.4 ms | 174.6 ms |
-| **SF9** | 4.096 ms | 144.4 ms | 185.3 ms | 226.3 ms | 328.7 ms |
-| **SF10** | 8.192 ms | 268.3 ms | 350.2 ms | 432.1 ms | 636.9 ms |
-| **SF11** | 16.384 ms | 536.6 ms | 700.4 ms | 864.3 ms | 1273.9 ms |
-| **SF12** | 32.768 ms | 991.2 ms | 1318.9 ms | 1646.6 ms | 2465.8 ms |
+| SF | T_sym | 10 B | 20 B | 30 B | 50 B |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| SF7 | 1.024 ms | 62 ms | 72 ms | 88 ms | 119 ms |
+| SF8 | 2.048 ms | 114 ms | 134 ms | 165 ms | 216 ms |
+| SF9 | 4.096 ms | 206 ms | 247 ms | 288 ms | 391 ms |
+| SF10 | 8.192 ms | 371 ms | 453 ms | 535 ms | 699 ms |
+| SF11 | 16.384 ms | 824 ms | 988 ms | 1151 ms | 1479 ms |
+| SF12 | 32.768 ms | 1483 ms | 1811 ms | 2139 ms | 2794 ms |
+
+Columns are application payload sizes. Values are integer ms after rounding up.
 
 ---
 
@@ -275,11 +279,10 @@ Before execution, the configuration and generated data must satisfy:
 
 1. **Harmonicity Invariant:**
    `For all T_k in periods_s:  (H_ms % (T_k × 1000)) == 0`  
-   Guarantees all periodic streams repeat cleanly within the hypercycle without boundary wraparound.
+   Periods that do not divide H are ignored. If none is left, generation raises `ValueError`.
 2. **Release and Deadline Invariant:**
    `For all i:  0 ≤ r_i < D_i ≤ H_ms`
 3. **Hardware Capacity Invariant:**
    `N_ch ≥ 1,  N_demod_max ≥ 1,  N_sf ≥ 1`
-4. **Feasible Transmission Invariant:**
-   `For all i in J: exists j in M such that p_ij ≤ D_i - r_i`  
-   Every packet must possess at least one physical configuration where its transmission duration is less than or equal to its relative deadline.
+4. **Usable Machine Rule:**
+   A packet with no finite `p_ij` is dropped before Phase 1. The generator does not emit such packets.

@@ -4,7 +4,7 @@ Large-Scale Simulation Runner for LoRaWAN R||C_max Scheduling
 
 Simulates all 5 scheduling algorithms across problem sizes n in [100, 10000].
 For each n, runs 10 independent trials with varied random seeds, computing
-the average and standard deviation of makespan, ratio to w*, and runtime.
+the average and standard deviation of makespan, ratio to a lower bound, and runtime.
 
 Outputs:
   - output/large_scale_simulation.json: Complete raw and aggregated statistics
@@ -24,9 +24,10 @@ from typing import Dict, List, Any, Tuple, Optional
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from data_structures import INF
-from lorawan_toa import compute_toa_ms, compute_cost_matrix
+from lorawan_toa import compute_toa_ms, compute_cost_matrix, compute_phy_payload_len
 from approximation.binary_search import find_2approx_assignment
 from approximation.graph_utils import compute_loads
+from validator.bruteforce_comparator import theoretical_lower_bound
 from baselines import (
     random_assignment,
     greedy_least_loaded,
@@ -34,7 +35,8 @@ from baselines import (
     max_min,
 )
 
-# Standard LoRaWAN parameters (EU868 / US915 compliant)
+# LoRa airtime parameters. This stress model ignores duty cycle and regional
+# payload limits (200 B is illegal at SF12 in EU868), so it is not EU868 compliant.
 CHANNELS = list(range(8))
 SPREADING_FACTORS = [7, 8, 9, 10, 11, 12]
 PAYLOAD_SIZES = [20, 50, 100, 200]
@@ -42,7 +44,7 @@ BANDWIDTH_HZ = 125000
 
 # Precompute physical ToA table for fast instance construction
 TOA_TABLE = {
-    (L, sf): max(1, int(math.ceil(compute_toa_ms(L, sf, BANDWIDTH_HZ))))
+    (L, sf): max(1, int(math.ceil(compute_toa_ms(compute_phy_payload_len(L), sf, BANDWIDTH_HZ))))
     for L in PAYLOAD_SIZES
     for sf in SPREADING_FACTORS
 }
@@ -57,7 +59,7 @@ def generate_instance(n: int, seed: int) -> List[List[int]]:
     Generate an n x m LoRaWAN ToA matrix P with realistic heterogeneous devices.
 
     Each device has:
-      - Random payload size from [20, 50, 100, 200] bytes
+      - Random application payload size from [20, 50, 100, 200] bytes
       - Path-loss-dependent minimum SF (devices further from gateway require higher SF)
     """
     rng = random.Random(seed)
@@ -101,10 +103,13 @@ def evaluate_trial(args: Tuple[int, int, int]) -> Dict[str, Any]:
         ms_2ap = None
 
     trial_result["w_star"] = w_star
+    # w* <= OPT, so every "ratio" below is an upper bound on the true ratio to OPT.
+    lower_bound = max(w_star, theoretical_lower_bound(n, m, P))
+    trial_result["lower_bound"] = lower_bound
     trial_result["algorithms"]["2-Approximation"] = {
         "makespan": ms_2ap,
         "time": t_2ap,
-        "ratio": (ms_2ap / w_star) if (ms_2ap and w_star > 0) else None,
+        "ratio": (ms_2ap / lower_bound) if ms_2ap else None,
     }
 
     # 2. Greedy Least-Loaded (Graham)
@@ -114,7 +119,7 @@ def evaluate_trial(args: Tuple[int, int, int]) -> Dict[str, Any]:
     trial_result["algorithms"]["Greedy Least-Loaded"] = {
         "makespan": ms_gr,
         "time": t_gr,
-        "ratio": (ms_gr / w_star) if (ms_gr and w_star > 0) else None,
+        "ratio": (ms_gr / lower_bound) if ms_gr else None,
     }
 
     # 3. Min-Min (Ibarra & Kim)
@@ -124,7 +129,7 @@ def evaluate_trial(args: Tuple[int, int, int]) -> Dict[str, Any]:
     trial_result["algorithms"]["Min-Min"] = {
         "makespan": ms_mm,
         "time": t_mm,
-        "ratio": (ms_mm / w_star) if (ms_mm and w_star > 0) else None,
+        "ratio": (ms_mm / lower_bound) if ms_mm else None,
     }
 
     # 4. Max-Min (Ibarra & Kim)
@@ -134,7 +139,7 @@ def evaluate_trial(args: Tuple[int, int, int]) -> Dict[str, Any]:
     trial_result["algorithms"]["Max-Min"] = {
         "makespan": ms_mx,
         "time": t_mx,
-        "ratio": (ms_mx / w_star) if (ms_mx and w_star > 0) else None,
+        "ratio": (ms_mx / lower_bound) if ms_mx else None,
     }
 
     # 5. Random Assignment (Pure ALOHA)
@@ -144,7 +149,7 @@ def evaluate_trial(args: Tuple[int, int, int]) -> Dict[str, Any]:
     trial_result["algorithms"]["Random Assignment"] = {
         "makespan": ms_rnd,
         "time": t_rnd,
-        "ratio": (ms_rnd / w_star) if (ms_rnd and w_star > 0) else None,
+        "ratio": (ms_rnd / lower_bound) if ms_rnd else None,
     }
 
     return trial_result
@@ -188,13 +193,13 @@ def run_simulations(
         try:
             with open(out_file, "r") as f:
                 existing = json.load(f)
-                if "results" in existing:
+                if "results" in existing and existing.get("num_runs") == num_runs:
                     aggregated_data["results"] = existing["results"]
                     print(f"  [Resume] Loaded {len(existing['results'])} checkpoints from {out_file}")
         except Exception:
             pass
 
-    ctx = mp.get_context("fork")
+    ctx = mp.get_context()
 
     for n in n_values:
         if str(n) in aggregated_data["results"]:
@@ -218,6 +223,7 @@ def run_simulations(
         # Aggregate statistics for this n
         n_summary = {
             "w_star_mean": float(sum(r["w_star"] for r in run_outputs) / num_runs),
+            "lower_bound_mean": float(sum(r["lower_bound"] for r in run_outputs) / num_runs),
             "algorithms": {}
         }
 
@@ -267,6 +273,7 @@ def run_simulations(
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Large-Scale LoRaWAN Scheduling Simulation")
     parser.add_argument("--runs", "-r", type=int, default=10, help="Number of repetitions per n")
     parser.add_argument("--workers", "-w", type=int, default=12, help="Number of CPU worker processes")

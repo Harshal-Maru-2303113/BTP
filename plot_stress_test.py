@@ -2,9 +2,8 @@
 """
 Plot Adversarial Worst-Case Benchmark Results
 
-Visualizes the scenarios where heuristic baselines (Min-Min, Greedy, Random)
-degrade up to 3.31x OPT, while the 2-Approximation scheme strictly maintains
-its <= 2.0x OPT bound.
+Plots each algorithm's makespan divided by a proven lower bound on OPT, on the
+suites built to stress the heuristics. Ratios are upper bounds on ratio to OPT.
 """
 
 import os
@@ -35,10 +34,10 @@ def main():
     suite3 = data["suite_3_min_min_starvation"]
     labels3 = [f"m={inst['m']}\n(n={inst['n']})" for inst in suite3]
     
-    ratios_2a_3 = [inst["2_approx"]["ratio_to_w_star"] for inst in suite3]
-    ratios_mm_3 = [inst["baselines"]["Min-Min"]["ratio_to_w_star"] for inst in suite3]
-    ratios_gr_3 = [inst["baselines"]["Greedy Least-Loaded"]["ratio_to_w_star"] for inst in suite3]
-    ratios_mx_3 = [inst["baselines"]["Max-Min"]["ratio_to_w_star"] for inst in suite3]
+    ratios_2a_3 = [inst["2_approx"]["ratio_to_lb"] for inst in suite3]
+    ratios_mm_3 = [inst["baselines"]["Min-Min"]["ratio_to_lb"] for inst in suite3]
+    ratios_gr_3 = [inst["baselines"]["Greedy Least-Loaded"]["ratio_to_lb"] for inst in suite3]
+    ratios_mx_3 = [inst["baselines"]["Max-Min"]["ratio_to_lb"] for inst in suite3]
 
     x = np.arange(len(labels3))
     width = 0.2
@@ -49,13 +48,12 @@ def main():
     ax.bar(x + 0.5 * width, ratios_gr_3, width, label="Greedy Least-Loaded", color="#2ca02c", edgecolor="black")
     ax.bar(x + 1.5 * width, ratios_mx_3, width, label="Max-Min", color="#9467bd", edgecolor="black")
 
-    ax.axhline(2.0, color="red", linestyle="--", linewidth=1.8, label="Theoretical Bound (2.0× OPT)")
+    ax.axhline(2.0, color="red", linestyle="--", linewidth=1.8, label="2-Approx guarantee (2.0 × OPT)")
 
-    ax.set_ylabel("Empirical Ratio to $w^*$ (Lower Bound)")
-    ax.set_title("Suite 3: Min-Min Bottleneck Contention (Heuristics Degrade to 2.79× OPT)")
+    ax.set_ylabel("Makespan / proven lower bound on OPT")
+    ax.set_title("Suite 3: Min-Min Bottleneck Contention")
     ax.set_xticks(x)
     ax.set_xticklabels(labels3)
-    ax.set_ylim(0, 3.2)
     ax.grid(axis="y", linestyle="--", alpha=0.6)
     ax.legend(frameon=True, facecolor="white", framealpha=0.9, loc="upper left")
     plt.tight_layout()
@@ -67,10 +65,10 @@ def main():
     suite5 = data["suite_5_unrelated_adversarial"]
     labels5 = [f"m={inst['m']}\n(n={inst['n']})" for inst in suite5]
     
-    ratios_2a_5 = [inst["2_approx"]["ratio_to_w_star"] for inst in suite5]
-    ratios_mm_5 = [inst["baselines"]["Min-Min"]["ratio_to_w_star"] for inst in suite5]
-    ratios_gr_5 = [inst["baselines"]["Greedy Least-Loaded"]["ratio_to_w_star"] for inst in suite5]
-    ratios_mx_5 = [inst["baselines"]["Max-Min"]["ratio_to_w_star"] for inst in suite5]
+    ratios_2a_5 = [inst["2_approx"]["ratio_to_lb"] for inst in suite5]
+    ratios_mm_5 = [inst["baselines"]["Min-Min"]["ratio_to_lb"] for inst in suite5]
+    ratios_gr_5 = [inst["baselines"]["Greedy Least-Loaded"]["ratio_to_lb"] for inst in suite5]
+    ratios_mx_5 = [inst["baselines"]["Max-Min"]["ratio_to_lb"] for inst in suite5]
 
     x5 = np.arange(len(labels5))
     fig, ax = plt.subplots(figsize=(9, 5.5))
@@ -79,13 +77,12 @@ def main():
     ax.bar(x5 + 0.5 * width, ratios_gr_5, width, label="Greedy Least-Loaded", color="#2ca02c", edgecolor="black")
     ax.bar(x5 + 1.5 * width, ratios_mx_5, width, label="Max-Min", color="#9467bd", edgecolor="black")
 
-    ax.axhline(2.0, color="red", linestyle="--", linewidth=1.8, label="Theoretical Bound (2.0× OPT)")
+    ax.axhline(2.0, color="red", linestyle="--", linewidth=1.8, label="2-Approx guarantee (2.0 × OPT)")
 
-    ax.set_ylabel("Empirical Ratio to $w^*$ (Lower Bound)")
-    ax.set_title("Suite 5: Unrelated Machine Contention (Heuristics Degrade to 3.31× OPT)")
+    ax.set_ylabel("Makespan / proven lower bound on OPT")
+    ax.set_title("Suite 5: Unrelated Machine Contention")
     ax.set_xticks(x5)
     ax.set_xticklabels(labels5)
-    ax.set_ylim(0, 3.7)
     ax.grid(axis="y", linestyle="--", alpha=0.6)
     ax.legend(frameon=True, facecolor="white", framealpha=0.9, loc="upper left")
     plt.tight_layout()

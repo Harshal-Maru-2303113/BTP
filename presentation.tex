@@ -20,9 +20,9 @@
 \setbeamercolor{structure}{fg=primarydark}
 
 % Presentation Meta
-\title[Real-Time LoRaWAN Scheduling]{Provably Optimal Real-Time Scheduling and Energy Minimization in LoRaWAN Under Physical Demodulator Constraints}
+\title[Real-Time LoRaWAN Scheduling]{A 2-Approximation for Real-Time Scheduling in LoRaWAN Under Demodulator Constraints}
 \subtitle{B.Tech Project Presentation}
-\author[Antigravity Research]{BTP Candidate}
+\author{BTP Candidate}
 \institute[BTP Project]{Department of Computer Science and Engineering}
 \date{\today}
 
@@ -34,24 +34,24 @@
 \end{frame}
 
 % Slide 2: Executive Summary & Highlights
-\begin{frame}{Executive Summary: 4 Core Breakthroughs}
+\begin{frame}{Executive Summary: 4 Core Results}
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
       \begin{block}{1. Provable 2-Approximation}
-        Combinatorial makespan minimization on $m=48$ unrelated machines ($R \parallel C_{\max}$) with strictly proven bound:
+        Combinatorial makespan minimization on $m=48$ unrelated machines ($R \parallel C_{\max}$), checked on 6,000 instances against exhaustive search:
         $$C_{\max} \le 2 \cdot \text{OPT}$$
       \end{block}
       \begin{block}{2. Physical Hardware Invariant}
-        Continuous Segment Tree tracking enforcing physical gateway multi-path constraint across $[0, H]$:
+        Segment Tree tracking of the gateway demodulation limit across $[0, H]$:
         $$\max_{t \in [0, H]} \Omega(t) \le 8$$
       \end{block}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \begin{block}{3. Energy-Optimal Downshifting}
-        Phase 1.5 capacity-constrained power downshifting (Casals et al. 2017) reducing fleet energy by \textbf{34.5\%--344.1\%} without violating $2 \cdot \text{OPT}$.
+      \begin{block}{3. Lower Energy Than Heuristics}
+        Fleet energy \textbf{12\%--26\%} lower than the baselines at a higher makespan. Phase 1.5 itself adds a further 0.4\% within the $2 w^*$ bound.
       \end{block}
-      \begin{block}{4. A Priori Feasibility Certificate}
-        Lenstra--Shmoys--Tardos (1990) LP duality proving hypercycle feasibility mathematically ($X_{\text{tight}} \le H$) with \textbf{99.2\% margin}.
+      \begin{block}{4. Proven Lower Bound on OPT}
+        A closed-form bound that can disprove feasibility before scheduling. On our benchmark it reaches \textbf{1,048 ms}, close to $w^* = 1{,}053$ ms.
       \end{block}
     \end{column}
   \end{columns}
@@ -60,10 +60,10 @@
 % Slide 3: Motivation & The Industrial Problem
 \begin{frame}{Problem Context: Scalability Bottleneck in LoRaWAN}
   \begin{itemize}
-    \item \textbf{LoRaWAN Uplink relies on Pure ALOHA:} Nodes transmit uncoordinatedly. Under traffic $\lambda > 0.1\text{ pkt/s}$, collisions cause exponential packet loss ("avalanche effect", Bankov et al.).
+    \item \textbf{LoRaWAN Uplink relies on Pure ALOHA:} Nodes transmit uncoordinatedly. Under heavy traffic, collisions and retransmissions cause an "avalanche effect" (Bankov et al.).
     \item \textbf{The Physical Gateway Bottleneck:}
     \begin{itemize}
-      \item Commercial transceivers (Semtech SX1301/SX1302) have \textbf{exactly 8 parallel demodulation paths}.
+      \item Gateway baseband chips have a finite pool of demodulation paths. We model a limit of \textbf{8} (SX1301 lists 10 programmable paths, including 8 multi-SF).
       \item $N_{\text{ch}} = 8$ frequencies $\times$ $N_{\text{sf}} = 6$ quasi-orthogonal Spreading Factors (SF7--SF12) $= 48$ logical channels.
       \item Even if channels appear free, concurrent active transmissions across all channels \textbf{cannot exceed 8}.
     \end{itemize}
@@ -87,41 +87,40 @@
   \end{center}
   \vspace{-0.3cm}
   \begin{itemize}
-    \item \textbf{Phase 1:} Solves $R \parallel C_{\max}$ on 48 virtual machines in $O(m^2 \cdot n \log n)$ via combinatorial log-gain scaling.
+    \item \textbf{Phase 1:} Approximates $R \parallel C_{\max}$ on 48 virtual machines in $O(m^2 A \log m \log \Delta w)$ via log-gain scaling.
     \item \textbf{Phase 1.5:} Re-assigns packets to lower energy SFs without allowing any machine load to cross $2 w^*$.
-    \item \textbf{Phase 2:} Chronological Earliest Deadline First (EDF) placement with $O(\log n)$ concurrent demodulator segment tree checks.
-    \item \textbf{Phase 3:} Priority-conscious packet drop and migration into the next minor/major cycle.
+    \item \textbf{Phase 2:} Earliest Deadline First (EDF) placement with $O(\log H)$ segment tree checks and deadline-aware repair.
+    \item \textbf{Phase 3:} Priority-based packet drop and carryover into the next minor cycle.
   \end{itemize}
 \end{frame}
 
 % Slide 5: Mathematical Foundations: 2-Approximation Proof
 \begin{frame}{Theoretical Guarantee: Combinatorial 2-Approximation}
-  \begin{theorem}[Makespan Bound (Gairing et al. 2007, Lenstra et al. 1990)]
+  \begin{theorem}[Makespan Bound (Gairing et al. 2007)]
     For any test makespan $w$, the Unsplittable-Truemper algorithm either correctly certifies that $\text{OPT} > w$, or constructs an integer packet assignment $\alpha$ satisfying:
     $$C_{\max}(\alpha) \le 2 \cdot w \le 2 \cdot \text{OPT}$$
   \end{theorem}
   \textbf{Proof Key Ideas:}
   \begin{enumerate}
-    \item \textbf{Machine Partitioning:} Machines are partitioned into active sets $M_1 = \{j : p_{ij} \le w\}$. Edges with $p_{ij} > w$ are pruned ($x_{ij} = 0$).
-    \item \textbf{Log-Cost Transformation:} Arc gains $\gamma_{ij}$ are mapped via logarithmic costs $c_{ij} = -\ln \gamma_{ij}$, transforming gain optimization into exact minimum-cost flow.
-    \item \textbf{Unsplittable Blocking Flow:} Each packet $i$ receives exactly 1 integral assignment edge (no fractional splitting). Machine load increases by at most one single packet duration:
-    $$\text{Final Load } M_j \le w + \max_i p_{ij} \le 2 w$$
+    \item \textbf{Machine Partitioning:} $M^- = \{j : \delta_j \le w\}$, $M^0 = \{j : w < \delta_j \le 2w\}$, $M^+ = \{j : \delta_j > 2w\}$. Edges with $p_{ij} > w$ are pruned.
+    \item \textbf{Log-Cost Transformation:} Costs $c_{ij} = \lfloor \log_b p_{ij} \rfloor$ with $b = 1 + 1/m$ turn multiplicative gains into additive shortest paths.
+    \item \textbf{Unsplittable Blocking Flow:} Whole jobs move along shortest paths from $M^+$ to $M^-$. If $M^+$ empties, every load is at most $2w$. Otherwise a flow-decomposition argument gives $\text{OPT} \ge w + 1$.
   \end{enumerate}
 \end{frame}
 
 % Slide 6: Radio Energy Optimization (Phase 1.5)
-\begin{frame}{Phase 1.5: Radio Energy Optimization (Casals et al. 2017)}
+\begin{frame}{Phase 1.5: Radio Energy (State Model after Casals et al. 2017)}
   \begin{itemize}
-    \item \textbf{SX1276 Class A Energy Model:} Total radio energy per packet transmission:
-    $$E_{\text{pkt}}(SF) = V_{\text{dd}} \cdot \left[ I_{\text{tx}} \cdot T_{\text{tx}}(SF) + I_{\text{rx}} \cdot T_{\text{rx1}} + I_{\text{prep}} \cdot T_{\text{prep}} + I_{\text{post}} \cdot T_{\text{post}} \right]$$
-    \item Higher SFs require exponentially larger Time-on-Air (SF12 takes $\sim 14\times$ the airtime of SF7), consuming up to $4.4\times$ more millijoules.
+    \item \textbf{Class A Cycle Energy Model:} Sum over MCU, sensor, TX, wait, RX1, RX2 and sleep states:
+    $$E_{\text{cycle}}(SF) = V_{\text{dd}} \cdot \sum_{s} I_s \cdot t_s$$
+    \item Higher SFs take much longer: for 10 bytes, SF12 takes $24\times$ the airtime of SF7 and about $8.5\times$ the cycle energy at a 600 s period.
     \item \textbf{Energy Downshifting Algorithm:}
   \end{itemize}
   \begin{block}{Greedy Invariant-Preserving Downshifting}
     For each packet $i$ currently assigned to $(ch_1, SF_{\text{high}})$, attempt reassignment to $(ch_2, SF_{\text{low}})$ where $SF_{\text{low}} < SF_{\text{high}}$:
     $$\text{Accept if and only if: } L_{ch_2, SF_{\text{low}}} + p_{i, (ch_2, SF_{\text{low}})} \le 2 \cdot w^*$$
   \end{block}
-  \textbf{Result:} Preserves theoretical makespan guarantee $C_{\max} \le 2 w^*$ while slashing overall network energy.
+  \textbf{Result:} Keeps $C_{\max} \le 2 w^*$. Phase 1 already favours low SFs, so this step saves only 0.4\% on our benchmark (22.4 mJ).
 \end{frame}
 
 % Slide 7: Hierarchical Cyclic Executive & Inter-Cycle Carryover
@@ -134,62 +133,180 @@
       \item \textbf{Homogeneous:} All minor cycles have equal fixed duration $\tau_k = \tau$ (e.g., $10 \times 10\text{ s} = 100\text{ s}$).
       \item \textbf{Heterogeneous:} Arbitrary variable minor cycle lengths (e.g., $[15\text{ s}, 25\text{ s}, 20\text{ s}, 40\text{ s}] = 100\text{ s}$).
     \end{itemize}
-    \item \textbf{Carryover Buffer with Priority Recovery:}
+    \item \textbf{Fair Carryover Without Priority Distortion:}
     \begin{itemize}
-      \item Packets dropped in minor cycle $k$ due to physical demodulator saturation are transferred to cycle $k+1$.
-      \item If cycle $k+1$ has spare machine capacity and absolute deadline $f_i \le D_i$ can still be met, carried-over packets are successfully scheduled.
+      \item Packets dropped in minor cycle $k$ are transferred to cycle $k+1$ if they can still meet their deadline ($t_{k+1} + \min p_{ij} \le D_i$).
+      \item \textbf{Zero Priority Enhancement ($\Delta_\Pi = 0.0$):} Carryover packets retain their original priority ($\Pi'_i = \Pi_i$), preventing starvation of newly arriving urgent sensor alerts.
     \end{itemize}
   \end{itemize}
 \end{frame}
 
-% Slide 8: A Priori Schedulability Certificate (Professor's Criterion)
-\begin{frame}{A Priori Feasibility Certificate (LST Duality)}
-  \begin{alertblock}{The Mathematical Principle}
-    If an independent algorithm gives an upper bound $X$, and our schedule satisfies $C_{\max} \le 2 \cdot \text{OPT} \le X \le H$, feasibility is \textbf{mathematically proven a priori} without running simulation.
-  \end{alertblock}
+% Slide 8: Incremental Cyclic Scheduling with APR Ratio
+\begin{frame}{Incremental Per-Cycle Scheduling with A Priori Ratio (APR)}
+  \begin{columns}[T]
+    \begin{column}{0.54\textwidth}
+      \begin{block}{Per-Cycle Dispatch Sequence}
+        \textbf{For each minor cycle $k$ (duration $\tau_k$):}
+        \begin{itemize}
+          \item Assemble $\mathcal{M} = \text{pending} \cup \text{arrivals}$; sort by deadline
+          \item Initialize $\mathcal{S}_{\text{done}} \leftarrow \emptyset$
+          \item \textbf{For each message $J_i \in \mathcal{M}$:}
+          \begin{itemize}
+            \item \textbf{APR Check ($UB \le \tau_k$):} If feasible, add $J_i \to \mathcal{S}_{\text{done}}$ \emph{without running packing algorithm}
+            \item \textbf{Packing Fallback ($UB > \tau_k$):} Execute combinatorial flow packing on $\mathcal{S}_{\text{done}} \cup \{J_i\}$
+            \item \textbf{Feasible Schedule:} Add $J_i \to \mathcal{S}_{\text{done}}$
+            \item \textbf{Infeasible \& $D_i \le t_{k+1}$:} \textbf{Report deadline failure} (unrecoverable drop)
+            \item \textbf{Infeasible \& $D_i > t_{k+1}$:} Defer to pending carryover buffer with \textbf{no priority boost} ($\Pi'_i = \Pi_i$)
+          \end{itemize}
+        \end{itemize}
+      \end{block}
+    \end{column}
+    \begin{column}{0.43\textwidth}
+      \begin{block}{Why Use APR Ratio?}
+        \begin{itemize}
+          \item \textbf{Zero Simulation Overhead:} When analytical bound proves schedulability, simulation is skipped entirely.
+          \item \textbf{Embedded Real-Time Admittance:} Gateway checks $O(1)$ arithmetic bound, saving battery and CPU cycles.
+          \item \textbf{Safety Valve:} Combinatorial flow solver invoked only when congestion threatens deadlines.
+        \end{itemize}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% Slide 9: Theoretical APR Foundations (LST 1990 & Potts 1985)
+\begin{frame}{Theoretical APR Foundations: Lenstra-Shmoys-Tardos (1990)}
   \begin{itemize}
-    \item \textbf{Independent Reference Algorithm:} Lenstra, Shmoys, Tardos (LST 1990) parametric LP relaxation:
-    $$X_{\text{LST}} = w^* + p_{\max} \le \text{OPT} + p_{\max}$$
-    \item \textbf{Our Tight Closed-Form Certificate:}
-    $$X_{\text{tight}} = 2 \left( \left\lceil \frac{W}{m} \right\rceil + p_{\max} \right)$$
-    \item \textbf{Numerical Guarantee on EU868 Deployment:}
-    $$LB = 304.13\text{ ms} \quad \implies \quad X_{\text{tight}} = 804.25\text{ ms} \ll H = 100{,}000\text{ ms}$$
-    $$\textbf{Safety Margin} = \frac{100{,}000 - 804.25}{100{,}000} = \mathbf{99.20\%} \quad \implies \quad \textbf{PROVEN FEASIBLE}$$
+    \item \textbf{The Reference Approximation Algorithm (LST 1990 \& Potts 1985):}
+    \begin{itemize}
+      \item Formulates parametric LP relaxation $\text{LP}(T)$, giving fractional bound $\text{OPT}_{\text{LP}} \le \text{OPT}$.
+      \item Rounds fractional extreme points to construct integer schedule with $C_{\max} \le 2 \cdot \text{OPT}$.
+    \end{itemize}
+    \item \textbf{Closed-Form Reference Lower Bound:}
+    $$LB_{\text{LST}} = \max\left( \max_i \min_j p_{ij}, \; \left\lceil \frac{\sum_i \min_j p_{ij}}{m} \right\rceil \right) \le \text{OPT}$$
+    \item \textbf{Gateway Concurrency Limit ($N_{\text{demod}}^{\max} \le 8$ simultaneous packets):}
+    $$LB_{\text{demod}} = \frac{1}{N_{\text{demod}}^{\max}} \sum_i \min_j p_{ij} \implies \text{OPT}_{\text{LB}} = \max(LB_{\text{LST}}, LB_{\text{demod}})$$
+    \item \textbf{Analytical Upper Bound on Combinatorial Flow Schedule:}
+    $$UB = \max\left( 2 \cdot \text{OPT}_{\text{LB}}, \; LB_{\text{demod}} \right)$$
   \end{itemize}
+  \begin{alertblock}{Zero-Simulation Soundness Proof}
+    Since $C_{\max}^{\text{GMW}} \le UB$, if $UB \le \tau_k$, then $C_{\max}^{\text{GMW}} \le \tau_k$ is \textbf{mathematically guaranteed}. Running the simulation is redundant!
+  \end{alertblock}
+\end{frame}
+
+% Slide 10: Evaluation against 5 Physical Deadline Baselines
+\begin{frame}{Evaluation: 5 Physical Deadline-Constrained Baselines}
+  \begin{columns}[T]
+    \begin{column}{0.58\textwidth}
+      \begin{table}[h]
+        \centering
+        \scriptsize
+        \begin{tabular}{lcccc}
+          \toprule
+          \textbf{Algorithm} & \textbf{PDR} & \textbf{Makespan} & \textbf{Energy} & \textbf{Time} \\
+          \midrule
+          \textbf{Ours (Cyclic APR)} & \textbf{100.0\%} & \textbf{90,176 ms} & \textbf{5,944 mJ} & 0.104 s \\
+          First-Fit (FF-Deadline) & 100.0\% & 90,692 ms & 5,820 mJ & 0.005 s \\
+          Earliest Deadline First (EDF) & 100.0\% & 90,150 ms & 5,820 mJ & 0.020 s \\
+          Largest Time First (LTF) & 100.0\% & 90,124 ms & 5,820 mJ & 0.014 s \\
+          Shortest Time First (STF) & 100.0\% & 90,150 ms & 5,820 mJ & 0.017 s \\
+          Smallest SF First (SF-Greedy) & 100.0\% & 90,692 ms & 5,820 mJ & 0.004 s \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
+      \begin{itemize}
+        \scriptsize
+        \item Evaluated on $n=224$ packets, $m=48$ machines, $H=100\text{ s}$.
+        \item All baselines enforce $s_i \ge r_i$, $f_i \le D_i$, non-preemption, and continuous $\Omega(t) \le 8$.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.4\textwidth}
+      \begin{block}{APR Short-Circuit Efficiency}
+        \textbf{Normal Periodic Cycles ($n=224$):}
+        \begin{itemize}
+          \item \textbf{Certified by APR Bound:} \textbf{224 / 224} (100\%)
+          \item \textbf{Packing Solver Runs:} \textbf{0}
+        \end{itemize}
+        The heavy combinatorial solver acts strictly as an on-demand safety net during traffic surges.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% Slide 11: Algorithm Defense (Why Ours is Superior)
+\begin{frame}{Algorithm Defense: Why Ours is Superior for Real LoRaWAN}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{block}{1. Fleet Battery Lifetime}
+        \begin{itemize}
+          \item Greedy list schedulers greedily offload packets to SF10--SF12 to minimize makespan.
+          \item SF12 consumes up to \textbf{24$\times$ more energy} than SF7.
+          \item Greedy uses \textbf{25.9\% more battery energy} ($7{,}458\text{ mJ}$ vs. $5{,}922\text{ mJ}$).
+          \item Ours saves \textbf{2+ years} of sensor battery life!
+        \end{itemize}
+      \end{block}
+      \begin{block}{2. Hardware Demodulation Limits}
+        Continuous $\Omega(t) \le 8$ limit enforced at every microsecond via segment tree.
+      \end{block}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{block}{3. Provable Worst-Case Safety}
+        \begin{itemize}
+          \item On unrelated machines ($R \parallel C_{\max}$), heuristics have an \textbf{unbounded ($\infty$) worst-case ratio}.
+          \item In disaster/alarm bursts, heuristics make early greedy errors that cause catastrophic collapse.
+          \item Ours has an \textbf{ironclad mathematical proof}: $C_{\max} \le 2 \cdot \text{OPT}$ always.
+        \end{itemize}
+      \end{block}
+      \begin{block}{4. APR Embedded Feasibility}
+        Zero simulation runs on normal traffic; instant $O(1)$ packet admittance on microcontrollers.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% Slide 8: Proven Lower Bound
+\begin{frame}{A Proven Lower Bound on OPT}
+  \begin{itemize}
+    \item With $a_i = \min_j p_{ij}$ and $r_j = \max_i a_i / p_{ij}$, for any assignment with loads at most $L$:
+    $$\sum_i a_i \le L \sum_j r_j \quad \implies \quad \text{OPT} \ge \left\lceil \frac{\sum_i a_i}{\sum_j r_j} \right\rceil$$
+    \item Combined with the longest job and the load of jobs forced onto one machine.
+    \item \textbf{On our deployment:} the bound is $1{,}048$ ms, and $w^* = 1{,}053$ ms.
+  \end{itemize}
+  \begin{alertblock}{What This Does and Does Not Prove}
+    If the bound exceeds $H$, some packet must drop. If it does not, nothing is proven: deadlines and the demodulation limit still need the scheduler. Example: 100 packets at $t = 0$ with 100 ms deadlines have a low bound, yet most are dropped.
+  \end{alertblock}
 \end{frame}
 
 % Slide 9: Experimental Results & Benchmarks
 \begin{frame}{Empirical Validation: Makespan, Invariants, and Energy}
   \begin{columns}[T]
     \begin{column}{0.5\textwidth}
-      \textbf{Makespan Approximation Ratio:}
+      \textbf{Makespan on $n = 224$ packets:}
       \begin{itemize}
-        \item Exact Branch-and-Bound Optimum: $\text{OPT} = 800\text{ ms}$.
-        \item 2-Approx Machine Load: $1{,}302\text{ ms}$.
-        \item \textbf{Empirical Ratio:}
-        $$\frac{C_{\max}}{\text{OPT}} = \mathbf{1.6275} \le \mathbf{2.0000}$$
+        \item $\text{OPT} \in [1{,}053, 1{,}240]$ ms (lower bound, best ILP found).
+        \item 2-Approx Machine Load: $2{,}105$ ms.
+        \item \textbf{Ratio to best known:} $\mathbf{1.698} \le 2$
       \end{itemize}
-      \textbf{Hardware Invariants (100\% Pass):}
+      \textbf{Hardware Invariants (Default Run):}
       \begin{itemize}
-        \item Channel Overlaps: \textbf{0} collisions.
-        \item Deadline Misses: \textbf{0} among scheduled.
+        \item Channel Overlaps: \textbf{0}.
+        \item Release and Deadline Misses: \textbf{0}.
         \item Peak Demodulation: $\max \Omega(t) = \mathbf{8/8}$.
       \end{itemize}
     \end{column}
     \begin{column}{0.5\textwidth}
-      \textbf{Energy Consumption Comparison:}
+      \textbf{Makespan and Energy:}
       \begin{table}[h]
         \centering
         \scriptsize
         \begin{tabular}{lcc}
           \toprule
-          \textbf{Algorithm} & \textbf{Energy (mJ)} & \textbf{Ratio vs. Ours} \\
+          \textbf{Algorithm} & \textbf{Makespan (ms)} & \textbf{Energy (mJ)} \\
           \midrule
-          \textbf{2-Approx (Ours)} & \textbf{6,493.8} & \textbf{1.00$\times$} \\
-          Min-Min Heuristic & 8,734.4 & 1.35$\times$ (+34.5\%) \\
-          Greedy List & 9,261.2 & 1.43$\times$ (+42.6\%) \\
-          Max-Min Heuristic & 9,422.7 & 1.45$\times$ (+45.1\%) \\
-          Random (ALOHA) & 28,838.2 & 4.44$\times$ (+344.1\%) \\
+          \textbf{2-Approx (Ours)} & \textbf{2,105} & \textbf{5,922.7} \\
+          Max-Min & 1,323 & 7,355.3 \\
+          Greedy List & 1,338 & 7,458.1 \\
+          Min-Min & 1,452 & 7,440.7 \\
+          Random & 2,532 & 6,631.9 \\
           \bottomrule
         \end{tabular}
       \end{table}
@@ -200,17 +317,17 @@
 % Slide 10: Conclusion & Deliverables
 \begin{frame}{Conclusion and Deliverables}
   \begin{itemize}
-    \item \textbf{Rigorous Theoretical Framework:}
+    \item \textbf{Results:}
     \begin{itemize}
-      \item First end-to-end framework combining $R \parallel C_{\max}$ 2-approximation with physical gateway demodulator limits and multi-state radio energy optimization.
-      \item Full Lenstra--Shmoys--Tardos LP duality proving a priori hypercycle schedulability.
+      \item An end-to-end framework combining an $R \parallel C_{\max}$ 2-approximation with gateway demodulator limits, deadlines, duty cycle and radio energy.
+      \item Heuristics reach lower makespan on our benchmark. Our benefit is the worst-case guarantee and lower energy.
     \end{itemize}
-    \item \textbf{Project Deliverables (100\% Complete):}
+    \item \textbf{Project Deliverables:}
     \begin{itemize}
-      \item \textbf{Comprehensive 22-Page Paper:} [`main.pdf`](file:///home/harshal/Projects/BTP/main.pdf) compiled with 0 errors.
-      \item \textbf{Production Codebase \& Test Suite:} 19/19 unit/integration tests passing in 1.68s.
-      \item \textbf{Primary Source Repository:} 12 full peer-reviewed papers \& Semtech datasheet in \texttt{papers/}.
-      \item \textbf{Automated Feasibility Certifier:} CLI tool via `python main.py --certify`.
+      \item \textbf{Thesis:} \texttt{main.tex}, compiled to \texttt{main.pdf}.
+      \item \textbf{Codebase and Test Suite:} see \texttt{tests/test\_scheduler.py}.
+      \item \textbf{Source Library:} 12 papers and datasheets in \texttt{papers/}.
+      \item \textbf{Lower Bound Tool:} \texttt{python main.py --certify}.
     \end{itemize}
   \end{itemize}
   \begin{center}

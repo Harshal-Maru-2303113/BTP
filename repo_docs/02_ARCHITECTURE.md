@@ -8,8 +8,8 @@ BTP/
 ├── config.json                     # All simulation parameters
 ├── config_loader.py                # Parses config.json into typed dataclasses
 ├── data_structures.py              # Core data types (Packet, Machine, ScheduleEntry, etc.)
-├── lorawan_toa.py                  # Semtech SX1276 ToA formula + cost matrix
-├── lorawan_energy.py               # Casals et al. Class A energy model + Semtech §4.1.1.7 ToA
+├── lorawan_toa.py                  # Semtech SX1276 ToA formula, LoRaWAN PHY length, duty-cycle mask, cost matrix
+├── lorawan_energy.py               # State-based Class A energy model (structure after Casals et al.)
 ├── packet_generator.py             # Generates harmonic periodic traffic
 ├── segment_tree.py                 # Lazy-propagation max segment tree for demod tracking
 ├── stats.py                        # Per-SF, per-channel, energy, aggregate statistics
@@ -26,16 +26,18 @@ BTP/
 ├── scheduler/                      # Full scheduling pipeline
 │   ├── __init__.py
 │   ├── energy_optimizer.py         # Phase 1.5: Capacity-constrained energy downshift
-│   └── lorawan_scheduler.py        # Algorithm 3: Phase 1 + Phase 1.5 + Phase 2 + Phase 3
+│   ├── lorawan_scheduler.py        # Algorithm 3: Phase 1 + Phase 1.5 + Phase 2 + Phase 3
+│   └── cyclic_hypercycle_wrapper.py # Minor cycles and carryover buffer
 │
 ├── validator/                      # Correctness verification
 │   ├── __init__.py
 │   ├── invariant_checker.py        # Schedule validity checks (overlaps, deadlines, demod)
-│   ├── ilp_solver.py               # PuLP ILP solver for exact OPT
-│   └── bruteforce_comparator.py    # Exact B&B + naive brute-force verifier
+│   ├── feasibility_certificate.py  # Proven lower bound on OPT against H
+│   ├── ilp_solver.py               # PuLP ILP solver, reports whether optimality was proven
+│   └── bruteforce_comparator.py    # B&B, naive brute force, lower bound
 │
 ├── tests/
-│   └── test_scheduler.py           # 8 unit/integration tests
+│   └── test_scheduler.py           # Unit, integration and regression tests
 │
 ├── run_baseline_comparison.py      # Single-instance baseline comparison runner
 ├── run_stress_test.py              # 5-suite adversarial stress testing
@@ -85,9 +87,9 @@ config_loader.py ──→ SimConfig (typed dataclass)
               │                       └── approximation/graph_utils.py
               │
               ├── Phase 1.5: scheduler/energy_optimizer.py
-              │       (minimizes energy, preserves δ_j ≤ 2w* bound)
+              │       (lowers energy, preserves δ_j ≤ 2w* bound)
               │
-              ├── Phase 2: EDF timeline + segment_tree.py (demod tracking)
+              ├── Phase 2: EDF timeline + segment_tree.py (demod tracking) + repair
               │
               └── Phase 3: Priority-based dropping
                       │
@@ -106,9 +108,9 @@ validator/invariant_checker.py         stats.py + output_writer.py
 | Module | Depends On |
 |---|---|
 | `main.py` | config_loader, packet_generator, lorawan_toa, scheduler, validator, stats, output_writer |
-| `scheduler/lorawan_scheduler.py` | data_structures, segment_tree, approximation.binary_search, approximation.graph_utils, lorawan_toa |
+| `scheduler/lorawan_scheduler.py` | data_structures, segment_tree, approximation.binary_search, approximation.graph_utils, lorawan_toa, scheduler.energy_optimizer, validator.invariant_checker |
 | `approximation/binary_search.py` | data_structures, approximation.graph_utils, approximation.truemper |
-| `approximation/truemper.py` | data_structures, approximation.graph_utils, approximation.blocking_flow |
+| `approximation/truemper.py` | data_structures, approximation.graph_utils, approximation.blocking_flow, validator.invariant_checker |
 | `approximation/blocking_flow.py` | data_structures, approximation.graph_utils |
 | `approximation/graph_utils.py` | data_structures |
 | `baselines.py` | data_structures |

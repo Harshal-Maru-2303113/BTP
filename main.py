@@ -30,11 +30,13 @@ from data_structures import CyclicScheduleResult
 from scheduler.lorawan_scheduler import lorawan_hypercycle_scheduler
 from scheduler.cyclic_hypercycle_wrapper import run_cyclic_hypercycle_scheduler
 from validator.invariant_checker import check_schedule_validity, InvariantError
+from validator.feasibility_certificate import compute_feasibility_bound
 from stats import compute_stats
 from output_writer import write_schedule, write_stats
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
         description="LoRaWAN Hypercycle Scheduler Simulation"
     )
@@ -48,7 +50,7 @@ def main():
     )
     parser.add_argument(
         "--certify", action="store_true",
-        help="Compute closed-form A Priori Schedulability Certificate (proof of feasibility without simulation)",
+        help="Print the proven makespan lower bound against H and exit without scheduling",
     )
     parser.add_argument(
         "--ilp", action="store_true",
@@ -143,26 +145,18 @@ def main():
     enable_energy = getattr(config.energy, "enable_energy_optimization", True)
 
     # ================================================================ #
-    # 3c. A Priori Schedulability & Feasibility Certificate            #
+    # 3c. Pre-Scheduling Feasibility Bound                             #
     # ================================================================ #
-    from validator.feasibility_certificate import compute_schedulability_certificate
-    cert = compute_schedulability_certificate(
-        packets=packets,
-        machines=machines,
-        P=P,
-        H_ms=H_ms,
-        E=E,
-        tau_ms=config.cyclic_executive.minor_cycle_duration_ms if is_cyclic else None,
-    )
+    bound = compute_feasibility_bound(packets, machines, P, H_ms, E)
     if args.certify or args.verbose:
-        print(f"\n[A Priori Feasibility Certificate] (Theorem 5.1 / Potts-LST Bound)")
-        print(f"  Minimal Workload (W)   : {cert['total_min_workload_ms']} ms across {n} packets")
-        print(f"  Avg Workload / Mach    : {cert['avg_min_workload_per_machine_ms']} ms (m = {m})")
-        print(f"  Analytical Lower Bound : {cert['analytical_lower_bound_opt_ms']} ms <= OPT")
-        print(f"  Proven Upper Bound (X) : {cert['proven_upper_bound_x_tight_ms']} ms")
-        print(f"  Hypercycle Horizon (H) : {H_ms} ms")
-        print(f"  A Priori Safety Margin : {cert['safety_margin_pct']}% ({cert['safety_margin_ms']} ms)")
-        print(f"  Verdict                : {'FEASIBLE A PRIORI' if cert['feasible_a_priori'] else 'UNCERTIFIED'}")
+        print(f"\n[Feasibility Bound]")
+        print(f"  Lower Bound on OPT : {bound['lower_bound_opt_ms']} ms")
+        print(f"  Hypercycle (H)     : {H_ms} ms")
+        print(f"  Verdict            : {bound['verdict']}")
+        if bound["verdict"] == "UNDECIDED":
+            print(f"  Bound <= H proves nothing; run the scheduler to check deadlines and demod.")
+    if args.certify:
+        return
 
     # ================================================================ #
     # 4. Run Scheduler (Phase 1 + 1.5 + 2 + 3)                         #
@@ -225,6 +219,7 @@ def main():
         es = result.energy_stats
         if "downshift_moves" in es:
             print(f"  Energy Opt   : {es.get('downshift_moves', 0)} downshifts, "
+                  f"{es.get('rebalance_moves', 0)} same-SF rebalances, "
                   f"{es.get('energy_saved_mj', 0.0):.1f} mJ saved "
                   f"({es.get('energy_reduction_pct', 0.0):.1f}% reduction)")
         elif "scheduled_energy_mj" in es:
@@ -234,46 +229,32 @@ def main():
     # 5. Optional ILP Comparison                                        #
     # ================================================================ #
     ilp_opt = None
+    ilp_proven = False
     run_ilp = args.ilp or config.validation.run_ilp_comparison
 
-    if run_ilp:
-        print(f"\n[ILP Solver] Computing optimal makespan (may be slow)...")
+    if run_ilp and is_cyclic:
+        print(f"\n[ILP Solver] Skipped: the bound holds per minor cycle, not for the whole hypercycle.")
+    elif run_ilp and result.phase1_packet_ids:
+        print(f"\n[ILP Solver] Computing OPT for the Phase 1 packets on all machines...")
 
         from validator.ilp_solver import ilp_optimal_makespan
 
-        # Use the candidate set that was actually scheduled
-        scheduled_ids = {e.packet_id for e in result.entries}
-        if scheduled_ids:
-            # Active machines that actually support these packets within their deadline
-            active_mach_ids = sorted({e.machine_id for e in result.entries})
-            m_ilp = len(active_mach_ids)
-            id_list = sorted(scheduled_ids)
-            n_ilp = len(id_list)
-            # Build reduced P for scheduled packets across eligible active machines
-            P_ilp = [[P[pid][mid] for mid in active_mach_ids] for pid in id_list]
+        # The 2-approximation bound holds against OPT of the Phase 1 candidates.
+        P_ilp = [P[pid] for pid in result.phase1_packet_ids]
+        t0 = time.time()
+        ilp_opt, _, ilp_proven = ilp_optimal_makespan(len(P_ilp), m, P_ilp, time_limit_s=30)
+        t_ilp = time.time() - t0
 
-            if n_ilp <= 200:  # reasonable limit
-                t0 = time.time()
-                ilp_opt, ilp_alpha = ilp_optimal_makespan(n_ilp, m_ilp, P_ilp, time_limit_s=5)
-                t_ilp = time.time() - t0
-
-                if ilp_opt is not None:
-                    target_makespan = (
-                        result.machine_makespan_ms
-                        if result.machine_makespan_ms > 0
-                        else result.makespan_ms
-                    )
-                    ratio = target_makespan / ilp_opt if ilp_opt > 0 else 0
-                    print(f"  Exact OPT Makespan  : {ilp_opt} ms")
-                    print(f"  2-Approx Load       : {target_makespan} ms")
-                    print(f"  Timeline Span       : {result.makespan_ms} ms")
-                    print(f"  Ratio (Load / OPT)  : {ratio:.4f}")
-                    print(f"  ≤ 2.0 Guarantee     : {'YES' if ratio <= 2.0 + 1e-9 else 'NO'}")
-                    print(f"  Solved in           : {t_ilp:.3f}s")
-                else:
-                    print(f"  ILP solver returned no solution.")
-            else:
-                print(f"  Skipped: {n_ilp} packets exceeds ILP limit of 200.")
+        if ilp_opt is not None:
+            ratio = result.machine_makespan_ms / ilp_opt if ilp_opt > 0 else 0
+            print(f"  Compared Packets    : {len(P_ilp)}")
+            print(f"  {'Exact OPT' if ilp_proven else 'Best Found (no proof)'}: {ilp_opt} ms")
+            print(f"  2-Approx Load       : {result.machine_makespan_ms} ms")
+            print(f"  Timeline Span       : {result.makespan_ms} ms")
+            print(f"  Ratio (Load / ILP)  : {ratio:.4f}")
+            print(f"  Solved in           : {t_ilp:.3f}s")
+        else:
+            print(f"  ILP solver returned no solution.")
 
     # ================================================================ #
     # 6. Validate Schedule                                              #
@@ -285,12 +266,13 @@ def main():
                 result.entries, machines, H_ms, max_demod,
             )
             print(f"  Per-channel non-preemption : OK")
-            print(f"  Deadline compliance        : OK")
+            print(f"  Release + deadline + once  : OK")
             print(f"  Max concurrent demod       : "
                   f"{val_info.get('max_concurrent_demod', val_info.get('max_concurrent', 0))}/{max_demod}")
             print(f"  Demod limit OK             : {val_info['demod_limit_ok']}")
         except InvariantError as e:
             print(f"  VALIDATION FAILED:\n  {e}")
+            sys.exit(1)
 
     # ================================================================ #
     # 7. Compute Statistics                                             #
@@ -303,6 +285,7 @@ def main():
         H_ms=H_ms,
         max_demod=max_demod,
         ilp_opt=ilp_opt,
+        ilp_proven=ilp_proven,
     )
     sim_stats["timing"] = {
         "toa_computation_s": round(t_toa, 4),
@@ -330,13 +313,8 @@ def main():
         print(f"  Total Radio Energy: {result.energy_stats['scheduled_energy_mj']:.1f} mJ "
               f"({result.energy_stats['scheduled_energy_mj']/max(len(result.entries), 1):.1f} mJ/pkt)")
     if ilp_opt:
-        target_makespan = (
-            result.machine_makespan_ms
-            if result.machine_makespan_ms > 0
-            else result.makespan_ms
-        )
-        print(f"  Approximation ratio: "
-              f"{target_makespan/ilp_opt:.4f} (guarantee ≤ 2.0)")
+        print(f"  Load / ILP ratio: {result.machine_makespan_ms / ilp_opt:.4f}"
+              f"{'' if ilp_proven else ' (ILP not proven optimal)'}")
     print()
 
 

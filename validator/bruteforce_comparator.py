@@ -2,11 +2,11 @@
 Brute-Force Optimal vs. 2-Approximation Comparator
 
 Provides:
-  1. Naive unpruned exhaustive Brute-Force solver (100% mathematically exact baseline)
+  1. Naive unpruned exhaustive Brute-Force solver (exact baseline)
   2. Exact Branch-and-Bound solver with column-signature symmetry breaking
-  3. Mathematical soundness verification testing naive vs branch-and-bound
+  3. Randomized check of naive vs branch-and-bound
   4. Multi-instance empirical approximation ratio evaluation (N = 5 to 20)
-  5. Comparison of the scheduled simulation output against exact OPT and theoretical lower bound
+  5. Comparison of the scheduled simulation output against a lower bound and the best makespan found
 """
 
 import sys
@@ -62,20 +62,37 @@ def naive_bruteforce_makespan(
 
 def theoretical_lower_bound(n: int, m: int, P: List[List[int]]) -> int:
     """
-    Absolute mathematical lower bound on makespan:
-      LB = max( max_i min_j P_ij,  ceil( sum_i min_j P_ij / m ) )
+    Proven lower bound on OPT from three facts:
+
+    1. Some machine runs the longest job: OPT >= max_i min_j P_ij.
+    2. A job with one usable machine must run there: OPT >= forced load of j.
+    3. Weighted capacity. Let a_i = min_j P_ij and r_j = max_i (a_i / P_ij).
+       For any fractional assignment x with loads <= L:
+         sum_i a_i = sum_ij x_ij a_i <= sum_ij x_ij P_ij r_j <= L sum_j r_j,
+       so OPT >= sum_i a_i / sum_j r_j. Since r_j <= 1, this is at least W / m.
+
+    Returns INF if a job has no usable machine.
     """
     if n == 0:
         return 0
-    min_toas = []
+    forced = [0] * m
+    ratio = [0.0] * m
+    total_min = 0
+    lb = 0
     for i in range(n):
-        finite = [P[i][j] for j in range(m) if P[i][j] < INF]
+        finite = [j for j in range(m) if P[i][j] < INF]
         if not finite:
             return INF
-        min_toas.append(min(finite))
-    lb_single_job = max(min_toas)
-    lb_average_load = (sum(min_toas) + m - 1) // m
-    return max(lb_single_job, lb_average_load)
+        a_i = min(P[i][j] for j in finite)
+        total_min += a_i
+        lb = max(lb, a_i)
+        if len(finite) == 1:
+            forced[finite[0]] += a_i
+        for j in finite:
+            ratio[j] = max(ratio[j], a_i / P[i][j])
+    # Shave the float divide before the ceiling so the bound stays valid.
+    capacity_bound = math.ceil(total_min / sum(ratio) * (1 - 1e-12))
+    return max(lb, max(forced), capacity_bound)
 
 
 def compute_greedy_lpt_ub(n: int, m: int, P: List[List[int]]) -> Tuple[int, List[int]]:
@@ -97,15 +114,17 @@ def compute_greedy_lpt_ub(n: int, m: int, P: List[List[int]]) -> Tuple[int, List
 def exact_optimal_makespan(
     n: int, m: int,
     P: List[List[int]],
-    machines: Optional[List[Machine]] = None,
     initial_ub: int = 10**9,
     time_limit_s: float = 120.0,
-) -> Tuple[int, List[int], float]:
+) -> Tuple[int, List[int], float, bool]:
     """
-    Exact Branch-and-Bound solver finding the 100% true global OPT makespan.
+    Branch-and-Bound solver for the OPT makespan.
+
+    Returns (makespan, assignment, elapsed_s, proven). proven is False if the
+    time limit stopped the search: the makespan is then only the best one found.
 
     Mathematical Invariants:
-      1. Zero Approximations: Returns min_alpha max_j sum_{i: alpha(i)=j} P[i][j].
+      1. If proven: returns min_alpha max_j sum_{i: alpha(i)=j} P[i][j].
       2. Admissible Pruning:
          - Capacity check: if loads[j] + P[i][j] >= best_cmax, prune.
            (Sound because processing times are non-negative, load cannot decrease).
@@ -117,13 +136,13 @@ def exact_optimal_makespan(
     """
     t_start = time.time()
     if n == 0:
-        return 0, [], 0.0
+        return 0, [], 0.0, True
 
     min_toas = []
     for i in range(n):
         finite = [P[i][j] for j in range(m) if P[i][j] < INF]
         if not finite:
-            return INF, [-1] * n, time.time() - t_start
+            return INF, [-1] * n, time.time() - t_start, True
         min_toas.append(min(finite))
 
     lb_all = theoretical_lower_bound(n, m, P)
@@ -138,7 +157,7 @@ def exact_optimal_makespan(
 
     # If greedy bound matches theoretical lower bound, it is 100% provably optimal!
     if best_cmax <= lb_all:
-        return best_cmax, best_assignment, time.time() - t_start
+        return best_cmax, best_assignment, time.time() - t_start, True
 
     curr_assignment = [-1] * n
     loads = [0] * m
@@ -203,13 +222,13 @@ def exact_optimal_makespan(
 
     bb(0, 0)
     elapsed = time.time() - t_start
-    return best_cmax, best_assignment, elapsed
+    return best_cmax, best_assignment, elapsed, not timed_out
 
 
 def verify_bruteforce_soundness(num_trials: int = 25) -> bool:
     """
-    Mathematically prove that exact_optimal_makespan produces the exact same
-    optimal result as naive_bruteforce_makespan across randomized test instances.
+    Check that exact_optimal_makespan matches naive_bruteforce_makespan on
+    randomized test instances. This is evidence, not a proof.
     """
     import random
     rng = random.Random(42)
@@ -226,7 +245,7 @@ def verify_bruteforce_soundness(num_trials: int = 25) -> bool:
                 P[i][rng.randint(0, m - 1)] = rng.randint(10, 50)
 
         naive_opt, _, _ = naive_bruteforce_makespan(n, m, P)
-        exact_opt, _, _ = exact_optimal_makespan(n, m, P)
+        exact_opt, _, _, _ = exact_optimal_makespan(n, m, P)
 
         assert naive_opt == exact_opt, (
             f"MISMATCH in trial {trial}: naive={naive_opt}, exact={exact_opt}, P={P}"
@@ -252,7 +271,7 @@ def run_makespan_comparison_benchmark(config_path: str = "config.json") -> Dict:
     print("=" * 80)
     print("  EMPIRICAL APPROXIMATION RATIO BENCHMARK (Exact OPT vs. 2-Approx)")
     print("=" * 80)
-    print(f"{'N':>4} | {'OPT (ms)':>10} | {'Time OPT':>10} | {'2-Approx (ms)':>14} | {'Time Approx':>12} | {'Ratio':>8} | {'<= 2.0?'}")
+    print(f"{'N':>4} | {'OPT (ms)':>10} | {'Time OPT':>10} | {'2-Approx (ms)':>14} | {'Time Approx':>12} | {'Ratio':>8} | {'<= 2.0?'} | Proven")
     print("-" * 80)
 
     for n in sizes:
@@ -269,14 +288,15 @@ def run_makespan_comparison_benchmark(config_path: str = "config.json") -> Dict:
         cmax_approx = max(compute_loads(n, m, P, alpha_approx))
 
         # Exact Brute Force / Branch & Bound
-        opt_cmax, alpha_opt, t_opt = exact_optimal_makespan(
-            n, m, P, machines, initial_ub=cmax_approx + 1,
+        opt_cmax, alpha_opt, t_opt, proven = exact_optimal_makespan(
+            n, m, P, initial_ub=cmax_approx + 1, time_limit_s=30.0,
         )
+        opt_cmax = min(opt_cmax, cmax_approx)  # initial_ub is a bound, not a found solution
 
         ratio = cmax_approx / opt_cmax if opt_cmax > 0 else 1.0
         is_guaranteed = ratio <= 2.0 + 1e-9
 
-        print(f"{n:4d} | {opt_cmax:10d} | {t_opt:9.4f}s | {cmax_approx:14d} | {t_approx:11.4f}s | {ratio:8.4f} | {'YES' if is_guaranteed else 'NO'}")
+        print(f"{n:4d} | {opt_cmax:10d} | {t_opt:9.4f}s | {cmax_approx:14d} | {t_approx:11.4f}s | {ratio:8.4f} | {'YES' if is_guaranteed else 'NO':>7} | {'yes' if proven else 'time limit'}")
 
         results.append({
             "n": n,
@@ -285,6 +305,7 @@ def run_makespan_comparison_benchmark(config_path: str = "config.json") -> Dict:
             "approx_makespan_ms": cmax_approx,
             "approx_time_s": round(t_approx, 4),
             "approx_ratio": round(ratio, 4),
+            "opt_proven": proven,
             "guarantee_satisfied": is_guaranteed,
         })
 
@@ -294,9 +315,11 @@ def run_makespan_comparison_benchmark(config_path: str = "config.json") -> Dict:
 
 def compare_scheduled_packets_opt(config_path: str = "config.json") -> Dict:
     """
-    Compare the 101 packets actually scheduled in output/schedule.json against:
-      1. Absolute theoretical lower bound
-      2. Exact optimal makespan
+    Compare the machine load in output/schedule.json with a lower bound and the
+    best makespan found for the scheduled packets on ALL machines.
+
+    The 2-approximation bound holds against OPT of the Phase 1 candidates, so a
+    ratio above 2 against this smaller set does not break it when packets dropped.
     """
     import json
     schedule_path = "output/schedule.json"
@@ -316,8 +339,6 @@ def compare_scheduled_packets_opt(config_path: str = "config.json") -> Dict:
     sched_entries = sched_data["schedule"]
     scheduled_ids = sorted({e["packet_id"] for e in sched_entries})
     n_sched = len(scheduled_ids)
-
-    # Build P for scheduled packets only
     P_sched = [list(P_full[pid]) for pid in scheduled_ids]
 
     # Calculate actual machine load makespan from the schedule
@@ -326,53 +347,31 @@ def compare_scheduled_packets_opt(config_path: str = "config.json") -> Dict:
         mach_loads[e["machine_id"]] += (e["finish_time_ms"] - e["start_time_ms"])
     sched_machine_makespan = max(mach_loads)
 
-    # Active channels/machines: only machines that could be used
-    active_machines = sorted({e["machine_id"] for e in sched_entries})
-    num_act = len(active_machines)
-    P_active = [[P_sched[i][j] for j in active_machines] for i in range(n_sched)]
-
-    # Lower bound and LPT upper bound across active channels
-    lb = theoretical_lower_bound(n_sched, num_act, P_active)
-    lpt_ub, _ = compute_greedy_lpt_ub(n_sched, num_act, P_active)
+    lb = theoretical_lower_bound(n_sched, m, P_sched)
+    best, _, t_opt, proven = exact_optimal_makespan(n_sched, m, P_sched, time_limit_s=5.0)
 
     print("\n" + "=" * 80)
-    print("  SCHEDULED PACKETS (N = 101) OPTIMALITY & BOUND COMPARISON")
+    print(f"  SCHEDULED PACKETS (N = {n_sched}) BOUND COMPARISON, {m} MACHINES")
     print("=" * 80)
-    print(f"  Scheduled Packets               : {n_sched}")
-    print(f"  Total Airtime (Workload)        : {sum(mach_loads)} ms")
-    print(f"  Active Gateway Channels         : {num_act}")
-    print(f"  Theoretical Lower Bound (LB)    : {lb} ms")
-    print(f"  LPT Heuristic Upper Bound (UB)  : {lpt_ub} ms")
-    print(f"  True Global OPT Interval        : [{lb}, {lpt_ub}] ms (spread: {lpt_ub - lb} ms)")
+    print(f"  Dropped Packets                 : {sched_data['num_dropped']}")
+    print(f"  Lower Bound (LB)                : {lb} ms")
+    print(f"  Best Makespan Found             : {best} ms ({'proven OPT' if proven else 'time limit, not proven'})")
     print(f"  Scheduler Machine Makespan      : {sched_machine_makespan} ms")
     print(f"  Timeline Makespan (Finish time) : {sched_data['makespan_ms']} ms")
-    print(f"  Scheduler / LB Ratio            : {sched_machine_makespan / lb:.4f} (guaranteed <= 2.0)")
-    print(f"  Scheduler / LPT UB Ratio        : {sched_machine_makespan / lpt_ub:.4f} (guaranteed <= 2.0)")
-
-    # Compute exact OPT on active machines subset
-    print(f"\n  Running Exact Branch-and-Bound on {n_sched} packets across {num_act} active channels...")
-    t0 = time.time()
-    opt_cmax, opt_assign, t_opt = exact_optimal_makespan(
-        n_sched, num_act, P_active, initial_ub=lpt_ub, time_limit_s=5.0
-    )
-    if opt_cmax < INF:
-        print(f"  Exact OPT Machine Makespan      : {opt_cmax} ms (found in {t_opt:.3f}s)")
-        print(f"  Empirical Ratio (Sched / OPT)   : {sched_machine_makespan / opt_cmax:.4f}")
-        print(f"  Guaranteed <= 2.0?              : {'YES' if (sched_machine_makespan / opt_cmax) <= 2.0 + 1e-9 else 'NO'}")
-    else:
-        print(f"  Branch-and-Bound reached time limit. True OPT in [{lb}, {lpt_ub}] ms proves ratio <= {sched_machine_makespan / lb:.4f} <= 2.0.")
-
+    print(f"  Scheduler / LB                  : {sched_machine_makespan / lb:.4f}")
+    print(f"  Scheduler / Best Found          : {sched_machine_makespan / best:.4f}")
     print("=" * 80)
     return {
         "n_scheduled": n_sched,
-        "theoretical_lb_ms": lb,
+        "lower_bound_ms": lb,
         "sched_machine_makespan_ms": sched_machine_makespan,
-        "exact_opt_makespan_ms": opt_cmax if opt_cmax < INF else lb,
-        "ratio_to_opt": round(sched_machine_makespan / opt_cmax, 4) if opt_cmax < INF else round(sched_machine_makespan / lb, 4),
+        "best_makespan_ms": best,
+        "best_is_proven_opt": proven,
     }
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     verify_bruteforce_soundness(25)
     run_makespan_comparison_benchmark()
     compare_scheduled_packets_opt()

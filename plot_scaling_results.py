@@ -6,7 +6,7 @@ Reads output/large_scale_simulation.json and generates high-resolution,
 publication-quality figures:
   1. output/makespan_scaling.png       — All 5 algorithms
   2. output/makespan_zoom_scaling.png  — 4 high-performance algorithms
-  3. output/ratio_scaling.png          — Empirical ratio to w* vs theoretical 2.0
+  3. output/ratio_scaling.png          — Ratio to a proven lower bound on OPT
   4. output/runtime_scaling.png        — Execution time scaling (log-log)
   5. output/simulation_dashboard.png   — Comprehensive 2x2 dashboard
 """
@@ -92,7 +92,7 @@ def plot_all_makespans(data, out_dir):
 
     ax.set_xlabel("Number of Packets ($n$)")
     ax.set_ylabel("Average Makespan $C_{\\max}$ (seconds)")
-    ax.set_title("Makespan Scaling: $n = 100$ to $10,000$ (10 Trials per $n$)")
+    ax.set_title(f"Makespan Scaling: $n = {n_vals[0]}$ to ${n_vals[-1]:,}$ ({data['num_runs']} Trials per $n$)")
     ax.grid(True, linestyle="--", alpha=0.6)
     ax.legend(frameon=True, facecolor="white", framealpha=0.9)
     plt.tight_layout()
@@ -134,7 +134,7 @@ def plot_zoomed_makespans(data, out_dir):
 
     ax.set_xlabel("Number of Packets ($n$)")
     ax.set_ylabel("Average Makespan $C_{\\max}$ (seconds)")
-    ax.set_title("Makespan Comparison (Coordinated Algorithms): $n = 100$ to $10,000$")
+    ax.set_title(f"Makespan Comparison (Coordinated Algorithms): $n = {n_vals[0]}$ to ${n_vals[-1]:,}$")
     ax.grid(True, linestyle="--", alpha=0.6)
     ax.legend(frameon=True, facecolor="white", framealpha=0.9)
     plt.tight_layout()
@@ -145,7 +145,7 @@ def plot_zoomed_makespans(data, out_dir):
 
 
 def plot_empirical_ratios(data, out_dir):
-    """Plot 3: Approximation ratio to w* with theoretical bound 2.0."""
+    """Plot 3: Ratio to a proven lower bound on OPT, with the 2.0 guarantee line."""
     n_vals = [int(n) for n in data["n_values"]]
     fig, ax = plt.subplots(figsize=(8.5, 5.5))
 
@@ -174,12 +174,11 @@ def plot_empirical_ratios(data, out_dir):
         ax.fill_between(n_vals, means - stds, means + stds, color=color, alpha=0.15)
 
     # Theoretical bound line
-    ax.axhline(2.0, color="black", linestyle=":", linewidth=2, label="Theoretical Bound ($2.0 \\times \\text{OPT}$)")
+    ax.axhline(2.0, color="black", linestyle=":", linewidth=2, label="2-Approx guarantee ($2.0 \\times$ OPT)")
 
     ax.set_xlabel("Number of Packets ($n$)")
-    ax.set_ylabel("Empirical Ratio to $w^*$ ($C_{\\max} / w^*$)")
-    ax.set_title("Approximation Ratio Scaling Relative to Lower Bound $w^*$")
-    ax.set_ylim(0.8, 2.3)
+    ax.set_ylabel("Makespan / lower bound on OPT")
+    ax.set_title("Ratio to a Proven Lower Bound on OPT")
     ax.grid(True, linestyle="--", alpha=0.6)
     ax.legend(frameon=True, facecolor="white", framealpha=0.9, loc="center right")
     plt.tight_layout()
@@ -214,7 +213,7 @@ def plot_runtimes(data, out_dir):
     ax.set_yscale("log")
     ax.set_xlabel("Number of Packets ($n$, log scale)")
     ax.set_ylabel("Average Execution Time (seconds, log scale)")
-    ax.set_title("Runtime Scaling: $n = 100$ to $10,000$ (Log-Log Scale)")
+    ax.set_title(f"Runtime Scaling: $n = {n_vals[0]}$ to ${n_vals[-1]:,}$ (Log-Log Scale)")
     ax.grid(True, which="both", linestyle="--", alpha=0.5)
     ax.legend(frameon=True, facecolor="white", framealpha=0.9)
     plt.tight_layout()
@@ -253,11 +252,10 @@ def plot_dashboard(data, out_dir):
     for algo in ["2-Approximation", "Greedy Least-Loaded", "Min-Min", "Max-Min"]:
         means = [data["results"][str(n)]["algorithms"][algo]["ratio"]["mean"] for n in n_vals]
         ax3.plot(n_vals, means, label=algo, color=ALGO_COLORS[algo], marker=ALGO_MARKERS[algo], linewidth=1.8, markersize=5)
-    ax3.axhline(2.0, color="black", linestyle=":", linewidth=2, label="Theoretical Bound (2.0)")
-    ax3.set_title("(c) Empirical Ratio to Lower Bound $w^*$")
+    ax3.axhline(2.0, color="black", linestyle=":", linewidth=2, label="2-Approx guarantee (2.0)")
+    ax3.set_title("(c) Ratio to Proven Lower Bound on OPT")
     ax3.set_xlabel("Number of Packets ($n$)")
-    ax3.set_ylabel("Ratio ($C_{\\max} / w^*$)")
-    ax3.set_ylim(0.8, 2.2)
+    ax3.set_ylabel("Makespan / lower bound")
     ax3.grid(True, linestyle="--", alpha=0.5)
     ax3.legend(fontsize=8, loc="lower right")
 
@@ -273,7 +271,7 @@ def plot_dashboard(data, out_dir):
     ax4.grid(True, which="both", linestyle="--", alpha=0.5)
     ax4.legend(fontsize=8, loc="upper left")
 
-    plt.suptitle("Large-Scale LoRaWAN Scheduling Performance Evaluation ($n = 100$ to $10,000$)", fontsize=16, y=0.99)
+    plt.suptitle(f"Large-Scale LoRaWAN Scheduling Performance Evaluation ($n = {n_vals[0]}$ to ${n_vals[-1]:,}$)", fontsize=16, y=0.99)
     plt.tight_layout()
     path = os.path.join(out_dir, "simulation_dashboard.png")
     plt.savefig(path)

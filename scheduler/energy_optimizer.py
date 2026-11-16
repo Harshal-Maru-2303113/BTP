@@ -11,7 +11,7 @@ Algorithm:
   - Considers all packets assigned to higher spreading factors (SF > 7).
   - Greedily downshifts packets to lower-SF machines that offer the highest energy reduction Delta E.
   - Ensures target machine load after receiving the job satisfies delta_target + P[i][target] <= 2 * w_star.
-  - Performs intra-SF channel load balancing to prevent channel bottlenecks.
+  - Performs same-SF load balancing; these moves are counted separately and save no energy.
 """
 
 from typing import List, Tuple, Dict, Optional
@@ -61,6 +61,7 @@ def energy_optimal_downshift(
             "energy_saved_mj": 0.0,
             "energy_reduction_pct": 0.0,
             "downshift_moves": 0,
+            "rebalance_moves": 0,
         }
 
     # Strict capacity bound: preserves the 2-approximation theorem
@@ -85,7 +86,8 @@ def energy_optimal_downshift(
         if 0 <= curr_alpha[i] < m and E[i][curr_alpha[i]] < INF
     )
 
-    downshift_moves = 0
+    downshift_moves = 0  # moves that change SF to save energy
+    rebalance_moves = 0  # same-SF moves that only level load
     improved = True
     max_passes = 10  # Each packet can downshift at most 5 SF levels
 
@@ -145,7 +147,10 @@ def energy_optimal_downshift(
                 curr_alpha[i] = dst
                 loads[src] -= src_p
                 loads[dst] += dst_p
-                downshift_moves += 1
+                if machines[dst].sf == machines[src].sf:
+                    rebalance_moves += 1
+                else:
+                    downshift_moves += 1
                 improved = True
 
     # Compute final energy
@@ -164,6 +169,7 @@ def energy_optimal_downshift(
         "energy_saved_mj": round(energy_saved, 3),
         "energy_reduction_pct": round(reduction_pct, 2),
         "downshift_moves": downshift_moves,
+        "rebalance_moves": rebalance_moves,
     }
 
     return curr_alpha, stats

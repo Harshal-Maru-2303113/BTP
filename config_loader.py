@@ -8,7 +8,7 @@ of the codebase consumes.
 import json
 import os
 from dataclasses import dataclass, field
-from typing import List
+from typing import List, Optional
 
 
 @dataclass
@@ -17,6 +17,8 @@ class NetworkConfig:
     spreading_factors: List[int]
     hypercycle_duration_s: float
     hypercycle_duration_ms: int = 0  # derived
+    # Max airtime / period per device (EU868 868.0-868.6 MHz: 0.01). None disables.
+    duty_cycle_limit: Optional[float] = None
 
     def __post_init__(self):
         self.hypercycle_duration_ms = int(self.hypercycle_duration_s * 1000)
@@ -34,7 +36,6 @@ class TrafficConfig:
     periods_s: List[float]
     priority_range: List[float]
     seed: int
-    eligible_sf_mode: str         # "all" | "random"
     deadline_slack_factor: float  # deadline = release + slack * ToA_min
 
 
@@ -68,7 +69,6 @@ class EnergyConfig:
     i_sens_a: float = 0.003     # 3 mA
     t_sens_s: float = 0.1       # 100 ms
     t_rx_s: float = 0.03        # 30 ms
-    mac_header_bytes: int = 13  # LoRaWAN PHY overhead
 
 
 @dataclass
@@ -85,7 +85,7 @@ class CyclicExecutiveConfig:
     minor_cycle_durations_s: Optional[List[float]] = None  # None for uniform cycles, or list of durations for variable-length cycles
     enable_packet_carryover: bool = True
     max_carryover_cycles: int = 3
-    carryover_priority_boost: float = 1.5
+    carryover_priority_boost: float = 0.0
     deadline_mode: str = "period"  # "period" (D = r + T) | "slack" (D = r + slack * min_ToA)
     minor_cycle_duration_ms: int = 0  # derived (default / uniform duration)
     minor_cycle_durations_ms: List[int] = field(default_factory=list)  # derived (heterogeneous durations if specified)
@@ -108,7 +108,6 @@ class SimConfig:
     traffic: TrafficConfig
     lora_phy: LoRaPhyConfig
     toa_mode: str                 # "real" | "synthetic"
-    time_resolution_ms: int
     validation: ValidationConfig
     output: OutputConfig
     energy: EnergyConfig = field(default_factory=EnergyConfig)
@@ -141,6 +140,7 @@ def load_config(path: str = "config.json") -> SimConfig:
             num_channels=net["num_channels"],
             spreading_factors=net["spreading_factors"],
             hypercycle_duration_s=net["hypercycle_duration_s"],
+            duty_cycle_limit=net.get("duty_cycle_limit"),
         ),
         gateway=GatewayConfig(
             max_concurrent_demodulations=gw["max_concurrent_demodulations"],
@@ -151,7 +151,6 @@ def load_config(path: str = "config.json") -> SimConfig:
             periods_s=traf["periods_s"],
             priority_range=traf["priority_range"],
             seed=traf["seed"],
-            eligible_sf_mode=traf.get("eligible_sf_mode", "all"),
             deadline_slack_factor=traf.get("deadline_slack_factor", 1.5),
         ),
         lora_phy=LoRaPhyConfig(
@@ -163,7 +162,6 @@ def load_config(path: str = "config.json") -> SimConfig:
             low_data_rate_optimize=phy.get("low_data_rate_optimize", "auto"),
         ),
         toa_mode=raw.get("toa_mode", "real"),
-        time_resolution_ms=raw.get("time_resolution_ms", 1),
         validation=ValidationConfig(
             run_ilp_comparison=val.get("run_ilp_comparison", False),
             check_invariants=val.get("check_invariants", True),
@@ -184,7 +182,6 @@ def load_config(path: str = "config.json") -> SimConfig:
             i_sens_a=nrg.get("i_sens_a", 0.003),
             t_sens_s=nrg.get("t_sens_s", 0.1),
             t_rx_s=nrg.get("t_rx_s", 0.03),
-            mac_header_bytes=nrg.get("mac_header_bytes", 13),
         ),
         cyclic_executive=CyclicExecutiveConfig(
             enable_cyclic_mode=cyc.get("enable_cyclic_mode", False),
@@ -192,7 +189,7 @@ def load_config(path: str = "config.json") -> SimConfig:
             minor_cycle_durations_s=cyc.get("minor_cycle_durations_s", None),
             enable_packet_carryover=cyc.get("enable_packet_carryover", True),
             max_carryover_cycles=cyc.get("max_carryover_cycles", 3),
-            carryover_priority_boost=cyc.get("carryover_priority_boost", 1.5),
+            carryover_priority_boost=cyc.get("carryover_priority_boost", 0.0),
             deadline_mode=cyc.get("deadline_mode", "period"),
         ),
     )

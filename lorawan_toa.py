@@ -16,6 +16,16 @@ from data_structures import Machine, INF
 from config_loader import SimConfig
 
 
+def compute_phy_payload_len(app_payload_bytes: int, fopts_bytes: int = 0) -> int:
+    """
+    LoRaWAN PHY payload length: MHDR 1 + DevAddr 4 + FCtrl 1 + FCnt 2 + MIC 4 = 12,
+    plus FOpts, plus FPort 1 and the application bytes when there are any.
+    """
+    if app_payload_bytes > 0:
+        return 12 + fopts_bytes + 1 + app_payload_bytes
+    return 12 + fopts_bytes
+
+
 def _should_enable_low_data_rate(sf: int, bw_hz: int, mode: str) -> bool:
     """Low data rate optimisation is mandatory when symbol duration > 16 ms."""
     if mode == "on":
@@ -37,7 +47,7 @@ def compute_toa_ms(payload_bytes: int, sf: int, bw_hz: int,
     Parameters
     ----------
     payload_bytes : int
-        Application-layer payload size in bytes.
+        PHY payload size in bytes (use compute_phy_payload_len for app data).
     sf : int
         Spreading factor (7–12).
     bw_hz : int
@@ -84,45 +94,45 @@ def compute_toa_ms(payload_bytes: int, sf: int, bw_hz: int,
     return toa_s * 1000.0  # → milliseconds
 
 
+def packet_toa_ms(app_payload_bytes: int, sf: int, config: SimConfig) -> int:
+    """Integer airtime (ms) of one LoRaWAN uplink, including the MAC header."""
+    phy = config.lora_phy
+    if config.toa_mode == "real":
+        raw = compute_toa_ms(
+            payload_bytes=compute_phy_payload_len(app_payload_bytes),
+            sf=sf,
+            bw_hz=phy.bandwidth_hz,
+            coding_rate=phy.coding_rate,
+            preamble_symbols=phy.preamble_symbols,
+            crc_enabled=phy.crc_enabled,
+            explicit_header=phy.explicit_header,
+            ldr_mode=phy.low_data_rate_optimize,
+        )
+    else:
+        # Synthetic mode: ToA proportional to 2^SF
+        raw = (2 ** sf) / (2 ** 7) * 50.0  # SF7 -> 50 ms baseline
+    return max(1, int(math.ceil(raw)))  # at least 1 ms
+
+
 def compute_toa_matrix(packets, machines: List[Machine],
                        config: SimConfig) -> List[List[int]]:
     """
-    Build the n × m Time-on-Air matrix P.
+    Build the n x m Time-on-Air matrix P.
 
-    P[i][j] = integer ToA in ms for packet i on machine j,
-              or INF if packet i cannot use machine j's SF.
+    P[i][j] = integer ToA in ms for packet i on machine j, or INF if machine j
+    would break the device duty-cycle limit (ToA > limit * period).
     """
-    n = len(packets)
-    m = len(machines)
-    phy = config.lora_phy
-
-    # Pre-compute ToA per (payload_size, sf) to avoid redundant work
-    toa_cache: dict = {}
-
-    P = [[INF] * m for _ in range(n)]
+    limit = config.network.duty_cycle_limit
+    toa_cache: dict = {}  # (payload, sf) -> ToA
+    P = [[INF] * len(machines) for _ in packets]
 
     for i, pkt in enumerate(packets):
         for j, mach in enumerate(machines):
             key = (pkt.payload_size, mach.sf)
             if key not in toa_cache:
-                if config.toa_mode == "real":
-                    raw = compute_toa_ms(
-                        payload_bytes=pkt.payload_size,
-                        sf=mach.sf,
-                        bw_hz=phy.bandwidth_hz,
-                        coding_rate=phy.coding_rate,
-                        preamble_symbols=phy.preamble_symbols,
-                        crc_enabled=phy.crc_enabled,
-                        explicit_header=phy.explicit_header,
-                        ldr_mode=phy.low_data_rate_optimize,
-                    )
-                else:
-                    # Synthetic mode: ToA proportional to 2^SF
-                    raw = (2 ** mach.sf) / (2 ** 7) * 50.0  # SF7 → 50 ms baseline
-
-                toa_cache[key] = max(1, int(math.ceil(raw)))  # at least 1 ms
-
-            P[i][j] = toa_cache[key]
+                toa_cache[key] = packet_toa_ms(pkt.payload_size, mach.sf, config)
+            if limit is None or toa_cache[key] <= limit * pkt.period:
+                P[i][j] = toa_cache[key]
 
     return P
 

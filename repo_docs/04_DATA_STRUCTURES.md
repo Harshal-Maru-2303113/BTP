@@ -40,6 +40,7 @@ One scheduled transmission in the final output.
 | `deadline_met` | bool | Always True for scheduled packets |
 | `sf` | int | Spreading factor used |
 | `channel` | int | Channel used |
+| `release_time` | int (ms) | Packet release time |
 
 ### `ScheduleResult`
 Complete output of the scheduling algorithm.
@@ -53,6 +54,7 @@ Complete output of the scheduling algorithm.
 | `approx_ratio_w` | int | The w* found by binary search |
 | `feasible` | bool | Whether schedule is valid |
 | `energy_stats` | dict | Phase 1.5 energy metrics |
+| `phase1_packet_ids` | List[int] | Packets of the last Phase 1 run; load ≤ 2w* ≤ 2·OPT holds for this set |
 
 ### `CyclicScheduleResult` (extends `ScheduleResult`)
 Output of the Cyclic Executive hypercycle wrapper.
@@ -65,25 +67,6 @@ Output of the Cyclic Executive hypercycle wrapper.
 | `num_minor_cycles` | int | Total number of minor cycles ($K = H // \tau$) |
 | `minor_cycle_ms` | int | Minor cycle duration in ms ($\tau$) |
 | `carryover_stats` | dict | Aggregated recovery rate % and carryover counts |
-
-### `AlgorithmState`
-Internal mutable state for the 2-approximation algorithm.
-
-| Field | Type | Description |
-|---|---|---|
-| `n, m` | int | Jobs and machines count |
-| `alpha` | List[int] | α[i] = machine index for job i |
-| `pi_job, pi_mach` | List[int] | Node potentials |
-| `loads` | List[int] | loads[j] = total ToA on machine j |
-| `w` | int | Current candidate makespan |
-| `b` | float | Rounding base = 1 + 1/m |
-| `log_b_m` | float | Potential ceiling = log_b(m) |
-
-Methods:
-- `compute_loads(P)` — recompute loads from α and P
-- `get_M_plus()` — machines with load ≥ 2w+1
-- `get_M_zero()` — machines with load in [w+1, 2w]
-- `get_M_minus()` — machines with load ≤ w
 
 ### Sentinel Value
 
@@ -103,7 +86,6 @@ INF = 10**18  # Sentinel for infeasible ToA entries
 | `traffic` | TrafficConfig |
 | `lora_phy` | LoRaPhyConfig |
 | `toa_mode` | str ("real" \| "synthetic") |
-| `time_resolution_ms` | int |
 | `validation` | ValidationConfig |
 | `output` | OutputConfig |
 | `energy` | EnergyConfig |
@@ -121,12 +103,12 @@ INF = 10**18  # Sentinel for infeasible ToA entries
 - `i_sens_a`: 0.003 A (3 mA sensor)
 - `t_sens_s`: 0.1 s (100 ms sensing)
 - `t_rx_s`: 0.03 s (30 ms preamble window)
-- `mac_header_bytes`: 13 (LoRaWAN MAC overhead)
 
 ### `NetworkConfig`
 - `num_channels`: 8
 - `spreading_factors`: [7, 8, 9, 10, 11, 12]
 - `hypercycle_duration_s`: 100 → `hypercycle_duration_ms`: 100000
+- `duty_cycle_limit`: 0.01 in `config.json`; `null` or absent disables it
 
 ### `TrafficConfig`
 - `num_end_devices`: 50
@@ -153,24 +135,24 @@ Max segment tree with lazy propagation over integer domain [0, n-1].
 - **4n nodes**, `__slots__` optimized
 - `range_add(l, r, val)` — O(log n): add val to every position in [l, r]
 - `range_max(l, r)` — O(log n): return max value in [l, r]
-- `reset()` — zero out entire tree
+- `last_at_least(l, r, v)` — O(log n): last position in [l, r] holding at least v, or -1
 
-Used in Phase 2 to track gateway demodulation occupancy Ω(t) across all H_ms = 100,000 time slots. Before placing a packet at [s, f), query `range_max(s, f-1)`. If peak ≥ 8, shift forward. Otherwise, `range_add(s, f-1, +1)`.
+Used in Phase 2 to track gateway demodulation occupancy Ω(t) across all H_ms = 100,000 time slots. Before placing a packet at [s, f), query `last_at_least(s, f-1, 8)`. If it returns t, jump to t+1 and repeat. Otherwise, `range_add(s, f-1, +1)`.
 
 ---
 
 ## ToA Matrix & Cost Matrix (lorawan_toa.py)
 
 ### `compute_toa_ms(payload_bytes, sf, bw_hz, ...)`
-Implements the exact Semtech SX1276 formula:
+Implements the Semtech SX1276 formula, where L is the PHY payload:
 - Symbol duration: T_sym = 2^SF / BW
 - Preamble: T_preamble = (n_preamble + 4.25) × T_sym
 - Payload symbols: N_payload = 8 + max(ceil((8L - 4·SF + 28 + CRC - 20·IH) / (4·(SF - 2·DE))) × (CR + 4), 0)
 - Total: (T_preamble + N_payload × T_sym) × 1000 ms
 
 ### `compute_toa_matrix(packets, machines, config)` → P[n][m]
-- P[i][j] = integer ToA in ms for packet i on machine j
-- INF (10^18) if infeasible
+- P[i][j] = integer ToA in ms for packet i on machine j, with the 13-byte LoRaWAN header included
+- INF (10^18) if it breaks the duty-cycle limit
 
 ### `compute_cost_matrix(P, m)` → C[n][m]
 Truemper's logarithmic transformation:
@@ -180,16 +162,15 @@ Truemper's logarithmic transformation:
 
 ### Representative ToA Values (125 kHz, CR 4/5, explicit header, CRC enabled)
 
-The table below reflects the exact integer ceiling values ($p_{ij} = \lceil \text{ToA} \rceil$ ms) stored in matrix $P$ by `compute_toa_matrix` (with Low Data Rate Optimization automatically enabled on SF11 and SF12):
+The table below shows the integer values ($p_{ij} = \lceil \text{ToA} \rceil$ ms) for application payloads, with 13 header bytes added and Low Data Rate Optimization on SF11 and SF12:
 
-| SF | 10 B | 20 B | 30 B | 50 B | Raw Float (10 B / 50 B) |
+| SF | T_sym | 10 B | 20 B | 30 B | 50 B |
 |:---:|:---:|:---:|:---:|:---:|:---:|
-| SF7 | 42 ms | 57 ms | 72 ms | 98 ms | 41.2 ms / 97.5 ms |
-| SF8 | 73 ms | 103 ms | 124 ms | 175 ms | 72.2 ms / 174.6 ms |
-| SF9 | 145 ms | 186 ms | 227 ms | 329 ms | 144.4 ms / 328.7 ms |
-| SF10 | 289 ms | 371 ms | 453 ms | 617 ms | 288.8 ms / 616.4 ms |
-| SF11 | 578 ms | 742 ms | 906 ms | 1315 ms | 577.5 ms / 1314.8 ms |
-| SF12 | 992 ms | 1319 ms | 1647 ms | 2302 ms | 991.2 ms / 2301.9 ms |
+| SF7 | 1.024 ms | 62 ms | 72 ms | 88 ms | 119 ms |
+| SF8 | 2.048 ms | 114 ms | 134 ms | 165 ms | 216 ms |
+| SF9 | 4.096 ms | 206 ms | 247 ms | 288 ms | 391 ms |
+| SF10 | 8.192 ms | 371 ms | 453 ms | 535 ms | 699 ms |
+| SF11 | 16.384 ms | 824 ms | 988 ms | 1151 ms | 1479 ms |
+| SF12 | 32.768 ms | 1483 ms | 1811 ms | 2139 ms | 2794 ms |
 
-*Note: In simulation logs, Min ToA is 42 ms (SF7, 10 B) and Max ToA is 2302 ms (SF12, 50 B) with a mean of 508.8 ms across all packet-machine combinations.*
-
+A 1% duty cycle needs period ≥ 100 × ToA, so SF12 at 10 B needs 148.3 s and is not usable with the default periods. With seed 42, the default run has Min ToA 62 ms, Max ToA 988 ms (over usable entries) and mean 149.1 ms.

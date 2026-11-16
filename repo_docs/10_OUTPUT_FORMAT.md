@@ -7,32 +7,34 @@
 ```json
 {
   "feasible": true,
-  "makespan_ms": 90072,              // Timeline span (latest finish time)
-  "machine_makespan_ms": 1302,       // Max machine load (Phase 1 output)
-  "approx_w_star": 775,              // Binary search threshold
-  "num_scheduled": 101,
-  "num_dropped": 133,
+  "makespan_ms": 90150,              // Timeline span (latest finish time)
+  "machine_makespan_ms": 2105,       // Max machine load
+  "approx_w_star": 1053,             // Binary search threshold
+  "num_scheduled": 224,
+  "num_dropped": 0,
   "energy_stats": {                  // Phase 1.5 energy metrics
-    "initial_energy_mj": 6493.8,
-    "optimized_energy_mj": 6493.8,
-    "energy_saved_mj": 0.0,
-    "energy_reduction_pct": 0.0,
-    "downshift_moves": 320,
-    "scheduled_energy_mj": 2649.6
+    "initial_energy_mj": 5945.077,
+    "optimized_energy_mj": 5922.664,
+    "energy_saved_mj": 22.413,
+    "energy_reduction_pct": 0.38,
+    "downshift_moves": 3,            // SF changes that save energy
+    "rebalance_moves": 120,          // Same-SF load moves, no energy saved
+    "scheduled_energy_mj": 5922.664
   },
   "schedule": [
     {
-      "packet_id": 202,
+      "packet_id": 35,
       "machine_id": 0,
       "sf": 7,
       "channel": 0,
+      "release_time_ms": 0,
       "start_time_ms": 0,
-      "finish_time_ms": 42,
-      "deadline_ms": 63,
+      "finish_time_ms": 62,
+      "deadline_ms": 20000,
       "deadline_met": true
     }
   ],
-  "dropped_packet_ids": [0, 1, 2, ...]
+  "dropped_packet_ids": []
 }
 ```
 
@@ -40,29 +42,30 @@
 
 Sections:
 1. **`summary`**: total/scheduled/dropped counts, makespans, utilisation
-2. **`ilp_comparison`**: exact OPT, empirical ratio, within_2x_guarantee
+2. **`ilp_comparison`** (with `--ilp`): ILP makespan, `ilp_proven_optimal`, compared packets, ratio, `ratio_at_most_2`
 3. **`per_sf`**: packets/airtime/avg_toa per SF (7–12)
 4. **`per_channel`**: packets/airtime/utilisation per channel (0–7)
 5. **`per_machine`**: load per (SF, CH) pair (48 entries)
 6. **`demod_profile`**: max concurrent, limit, within_limit
 7. **`dropped_packets_detail`**: per-packet drop forensics
 8. **`energy`**: Phase 1.5 initial/optimized energy, savings, scheduled radio energy
-9. **`timing`**: toa_computation_s, scheduling_s
+9. **`cyclic_executive`, `per_cycle_summary`, `recovered_packet_ids`**: cyclic mode only
+10. **`timing`**: toa_computation_s, scheduling_s
 
 ### output/baseline_comparison.json
-Algorithm comparison results with makespans, ratios, times.
+Algorithm comparison results with makespans, times, the proven lower bound and, with `--ilp`, the ILP value and whether it is proven.
 
 ### output/stress_test_results.json
-5 suites of adversarial benchmark results.
+5 suites of benchmark results, with `lower_bound` and `ratio_to_lb` for each algorithm.
 
 ### output/large_scale_simulation.json
-Aggregated statistics across n=100 to n=10,000 with 10 trials each.
+Aggregated statistics per problem size with 10 trials each. The current file is a partial run up to n=6,000.
 
 ### output/*.png
 Publication-quality plots:
 - `makespan_scaling.png` — all 5 algorithms
 - `makespan_zoom_scaling.png` — coordinated schedulers only
-- `ratio_scaling.png` — approximation ratio vs 2.0 bound
+- `ratio_scaling.png` — makespan over a proven lower bound on OPT
 - `runtime_scaling.png` — log-log execution time
 - `simulation_dashboard.png` — 2×2 composite
 - `adversarial_min_min_failure.png` — Suite 3 bar chart
@@ -78,8 +81,8 @@ Structured sections:
 [Traffic]     — end devices, total packets, machines
 [ToA Matrix]  — min/max/mean ToA, computation time
 [Scheduling]  — completion time, feasible, scheduled/dropped, makespan, w*
-[ILP Solver]  — (if --ilp) exact OPT, ratio, ≤ 2.0 check
-[Validation]  — non-preemption, deadlines, demod limit
+[ILP Solver]  — (if --ilp) best makespan, proven or not, ratio
+[Validation]  — non-preemption, release, deadlines, single scheduling, demod limit
 [Output]      — file paths
 SUMMARY       — final counts, timeline span, machine makespan, ratio
 ```
@@ -90,10 +93,9 @@ SUMMARY       — final counts, timeline span, machine makespan, ratio
 
 | Metric | What It Means |
 |---|---|
-| `makespan_ms` | Latest chronological finish time across the timeline (calendar span, 90,072 ms / 100,000 ms) |
-| `machine_makespan_ms` | Maximum total airtime assigned to any single machine (1,302 ms for 101 scheduled packets; 1,545 ms for all 234 packets in baseline runner) |
-| `approx_w_star` | Lower bound certificate: OPT ≥ w* (binary search critical threshold = 775 ms) |
-| `machine_makespan / OPT` | Empirical approximation ratio (1,302 / 800 = 1.6275 on scheduled subset; 1,545 / 933 = 1.656 on full set; guaranteed ≤ 2.0) |
-| `max_concurrent_demod` | Peak simultaneous receptions (must be ≤ 8; default run reaches exactly 8/8) |
-| `drop_rate_pct` | Percentage of packets dropped (56.84%, 133/234 dropped due to $t=0$ synchronous release hardware saturation) |
-
+| `makespan_ms` | Latest chronological finish time across the timeline (default run: 90,150 ms of 100,000 ms) |
+| `machine_makespan_ms` | Maximum total airtime on any single machine (default run: 2,105 ms) |
+| `approx_w_star` | Lower bound: OPT ≥ w* for the last Phase 1 packets (default run: 1,053 ms) |
+| `machine_makespan / ILP` | Ratio to the best solution found (default run: 2,105 / 1,240 = 1.698; 1,240 is not proven optimal) |
+| `max_concurrent` | Peak simultaneous receptions (must be ≤ limit; default run reaches 8/8) |
+| `drop_rate_pct` | Percentage of packets dropped (default run: 0%; slack mode: 64.29%) |

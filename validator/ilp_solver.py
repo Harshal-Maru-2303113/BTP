@@ -9,18 +9,24 @@ linear program to find the true OPT for comparison with the 2-approximation:
          sum_i p_ij * x_ij <= C_max      for all j in M
          x_ij in {0, 1}
 
-Only feasible for moderate instances (n <= 200, m <= 50).
+A run that hits the time limit returns its best value with proven=False.
 """
 
 from typing import List, Tuple, Optional
 from data_structures import INF
 
 
+def _branch_and_bound(n, m, P, time_limit_s):
+    from validator.bruteforce_comparator import exact_optimal_makespan
+    opt, alpha, _, proven = exact_optimal_makespan(n, m, P, time_limit_s=float(time_limit_s))
+    return opt, alpha, proven
+
+
 def ilp_optimal_makespan(
     n: int, m: int,
     P: List[List[int]],
     time_limit_s: int = 60,
-) -> Tuple[Optional[int], Optional[List[int]]]:
+) -> Tuple[Optional[int], Optional[List[int]], bool]:
     """
     Solve exact unrelated machine makespan minimization using PuLP.
 
@@ -35,45 +41,39 @@ def ilp_optimal_makespan(
 
     Returns
     -------
-    (opt_makespan, alpha) or (None, None) if infeasible, timed out, or no solver.
+    (makespan, alpha, proven)
+        proven is True only if the solver proved optimality. Falls back to
+        branch-and-bound if PuLP or a solver is missing. (None, None, False)
+        if the instance is infeasible or no solution was found.
     """
+    if any(all(p >= INF for p in row) for row in P):
+        return None, None, False
+
     try:
         import pulp
+        solvers = pulp.listSolvers(onlyAvailable=True)
     except ImportError:
-        print("[ILP] PuLP not installed.")
-        return None, None
-
-    # Check solver availability
-    available_solvers = pulp.listSolvers(onlyAvailable=True)
+        solvers = []
+    if not solvers:
+        print("[ILP] No PuLP solver available. Using exact branch-and-bound.")
+        return _branch_and_bound(n, m, P, time_limit_s)
 
     prob = pulp.LpProblem("Makespan_Min", pulp.LpMinimize)
 
     # Decision variables (compatible with PuLP 4.x and < 4.x)
-    x = {}
-    is_pulp4 = hasattr(prob, "add_variable")
-
-    for i in range(n):
-        for j in range(m):
-            if P[i][j] < INF:
-                if is_pulp4:
-                    x[i, j] = prob.add_variable(f"x_{i}_{j}", cat="Binary")
-                else:
-                    x[i, j] = pulp.LpVariable(f"x_{i}_{j}", cat="Binary")
-
-    if is_pulp4:
-        C_max = prob.add_variable("C_max", lowBound=0, cat="Integer")
-    else:
-        C_max = pulp.LpVariable("C_max", lowBound=0, cat="Integer")
+    new_var = getattr(prob, "add_variable", pulp.LpVariable)
+    x = {
+        (i, j): new_var(f"x_{i}_{j}", cat="Binary")
+        for i in range(n) for j in range(m) if P[i][j] < INF
+    }
+    C_max = new_var("C_max", lowBound=0, cat="Integer")
 
     # Objective: minimise makespan
     prob += C_max
 
     # Constraint 1: each job assigned to exactly one machine
     for i in range(n):
-        feasible_j = [j for j in range(m) if P[i][j] < INF]
-        if not feasible_j:
-            return None, None  # Infeasible instance
-        prob += pulp.lpSum(x[i, j] for j in feasible_j) == 1, f"assign_{i}"
+        prob += pulp.lpSum(x[i, j] for j in range(m) if (i, j) in x) == 1, f"assign_{i}"
 
     # Constraint 2: makespan ≥ load on each machine
     for j in range(m):
@@ -84,37 +84,24 @@ def ilp_optimal_makespan(
                 f"load_{j}",
             )
 
-    # Solve
-    try:
-        if available_solvers:
-            solver = pulp.getSolver(available_solvers[0], timeLimit=time_limit_s, msg=False)
-            status = prob.solve(solver)
-        else:
-            raise RuntimeError("No external solver binary (CBC/GLPK/HiGHS) registered in PuLP")
-    except Exception as e:
-        print(f"[ILP] {e}. Falling back to pure Python exact Branch-and-Bound solver...")
-        from validator.bruteforce_comparator import exact_optimal_makespan
-        opt, alpha, _ = exact_optimal_makespan(n, m, P, time_limit_s=float(time_limit_s))
-        return opt, alpha
-
-    if pulp.LpStatus.get(status) not in ("Optimal", "Not Solved"):
-        return None, None
+    outcome = prob.solve(pulp.getSolver(solvers[0], timeLimit=time_limit_s, msg=False))
 
     if pulp.value(C_max) is None:
-        return None, None
+        return None, None, False
 
-    opt = int(round(pulp.value(C_max)))
-
-    # Extract assignment
     alpha = [-1] * n
-    for i in range(n):
-        for j in range(m):
-            if (i, j) in x and pulp.value(x[i, j]) is not None:
-                if pulp.value(x[i, j]) > 0.5:
-                    alpha[i] = j
-                    break
-
+    for (i, j), var in x.items():
+        if pulp.value(var) is not None and pulp.value(var) > 0.5:
+            alpha[i] = j
     if any(a < 0 for a in alpha):
-        return opt, None
+        return None, None, False
 
-    return opt, alpha
+    # Report the assignment's real makespan so a rounded solver value cannot mislead.
+    loads = [0] * m
+    for i, j in enumerate(alpha):
+        loads[j] += P[i][j]
+    if hasattr(outcome, "status"):  # PuLP 4.x returns stats
+        proven = outcome.status == pulp.LpSolveStatus.Optimal
+    else:  # PuLP 2.x/3.x reports "Optimal" even on a time limit, so check sol_status
+        proven = prob.sol_status == pulp.LpSolutionOptimal
+    return max(loads), alpha, proven
