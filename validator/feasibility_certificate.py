@@ -1,5 +1,4 @@
-"""
-Pre-scheduling feasibility bound.
+"""Pre-scheduling feasibility bound.
 
 Computes a proven lower bound on the optimal makespan from the ToA matrix alone.
 If the bound exceeds H, no assignment fits in the hypercycle and some packet
@@ -7,28 +6,26 @@ must be dropped. If it does not, nothing is proven: deadlines and the demod limi
 still need the scheduler, so this module never claims that a workload is feasible.
 """
 
-import os
 import sys
-from typing import Any, Dict, List, Optional
+from pathlib import Path
+from typing import Any
 
 # Ensure repository root is on sys.path for direct script execution
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if REPO_ROOT not in sys.path:
-    sys.path.insert(0, REPO_ROOT)
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from data_structures import Packet, Machine, INF
+from data_structures import INF, Machine, Packet
 from validator.bruteforce_comparator import theoretical_lower_bound
 
 
 def compute_feasibility_bound(
-    packets: List[Packet],
-    machines: List[Machine],
-    P: List[List[int]],
+    packets: list[Packet],
+    machines: list[Machine],
+    P: list[list[int]],
     H_ms: int,
-    E: Optional[List[List[float]]] = None,
-) -> Dict[str, Any]:
-    """
-    Return the makespan lower bound and a verdict against the hypercycle H_ms.
+    E: list[list[float]] | None = None,
+) -> dict[str, Any]:
+    """Return the makespan lower bound and a verdict against the hypercycle H_ms.
 
     Verdict is "INFEASIBLE" when lower bound > H_ms, otherwise "UNDECIDED".
     """
@@ -59,9 +56,9 @@ def compute_feasibility_bound(
 
 if __name__ == "__main__":
     from config_loader import load_config
-    from packet_generator import create_machines, generate_packets
-    from lorawan_toa import compute_toa_matrix
     from lorawan_energy import compute_energy_matrix
+    from lorawan_toa import compute_toa_matrix
+    from packet_generator import create_machines, generate_packets
 
     cfg = load_config()
     machines = create_machines(cfg)
@@ -85,6 +82,6 @@ if __name__ == "__main__":
     print(f"  Theoretical Lower Bound   : {res['lower_bound_opt_ms']} ms")
     print(f"  Hypercycle Horizon (H)    : {res['hypercycle_duration_ms']} ms")
     print(f"  Verdict                   : {res['verdict']}")
-    print(f"  Theoretical Min Energy    : {res['energy_bounds_mj']['min_possible_mj']} mJ")
+    min_e = res["energy_bounds_mj"]["min_possible_mj"]
+    print(f"  Theoretical Min Energy    : {min_e} mJ")
     print("=" * 70)
-

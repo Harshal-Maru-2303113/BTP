@@ -1,48 +1,55 @@
-"""
-Configuration loader with validation.
+"""Configuration loader with validation.
 
 Reads config.json and converts raw values into typed objects that the rest
 of the codebase consumes.
 """
 
 import json
-import os
 from dataclasses import dataclass, field
-from typing import List, Optional
+from pathlib import Path
 
 
 @dataclass
 class NetworkConfig:
+    """Channel set, spreading factors, duty cycle, and scheduling horizon."""
+
     num_channels: int
-    spreading_factors: List[int]
+    spreading_factors: list[int]
     hypercycle_duration_s: float
     hypercycle_duration_ms: int = 0  # derived
     # Max airtime / period per device (EU868 868.0-868.6 MHz: 0.01). None disables.
-    duty_cycle_limit: Optional[float] = None
+    duty_cycle_limit: float | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
+        """Convert configured seconds to integer milliseconds."""
         self.hypercycle_duration_ms = int(self.hypercycle_duration_s * 1000)
 
 
 @dataclass
 class GatewayConfig:
+    """Receiver concurrency limits at the gateway."""
+
     max_concurrent_demodulations: int
 
 
 @dataclass
 class TrafficConfig:
+    """Device, payload, period, priority, and seed settings."""
+
     num_end_devices: int
-    payload_sizes_bytes: List[int]
-    periods_s: List[float]
-    priority_range: List[float]
+    payload_sizes_bytes: list[int]
+    periods_s: list[float]
+    priority_range: list[float]
     seed: int
     deadline_slack_factor: float  # deadline = release + slack * ToA_min
 
 
 @dataclass
 class LoRaPhyConfig:
+    """Physical-layer settings used by the airtime model."""
+
     bandwidth_hz: int
-    coding_rate: int           # 1–4 (maps to 4/5 .. 4/8)
+    coding_rate: int  # 1–4 (maps to 4/5 .. 4/8)
     preamble_symbols: int
     crc_enabled: bool
     explicit_header: bool
@@ -51,6 +58,8 @@ class LoRaPhyConfig:
 
 @dataclass
 class ValidationConfig:
+    """Select the optional schedule validation checks."""
+
     run_ilp_comparison: bool
     check_invariants: bool
 
@@ -58,21 +67,24 @@ class ValidationConfig:
 @dataclass
 class EnergyConfig:
     """LoRaWAN Class A energy consumption parameters (Casals et al. 2017)."""
+
     enable_energy_optimization: bool = True
     supply_voltage_v: float = 3.3
-    i_tx_a: float = 0.044       # 44 mA
-    i_rx_a: float = 0.0115      # 11.5 mA
-    i_stby_a: float = 0.0016    # 1.6 mA
-    i_sleep_a: float = 2.0e-6   # 2 uA
-    i_mcu_a: float = 0.005      # 5 mA
-    t_mcu_s: float = 0.05       # 50 ms
-    i_sens_a: float = 0.003     # 3 mA
-    t_sens_s: float = 0.1       # 100 ms
-    t_rx_s: float = 0.03        # 30 ms
+    i_tx_a: float = 0.044  # 44 mA
+    i_rx_a: float = 0.0115  # 11.5 mA
+    i_stby_a: float = 0.0016  # 1.6 mA
+    i_sleep_a: float = 2.0e-6  # 2 uA
+    i_mcu_a: float = 0.005  # 5 mA
+    t_mcu_s: float = 0.05  # 50 ms
+    i_sens_a: float = 0.003  # 3 mA
+    t_sens_s: float = 0.1  # 100 ms
+    t_rx_s: float = 0.03  # 30 ms
 
 
 @dataclass
 class OutputConfig:
+    """Destinations for schedule and statistics JSON files."""
+
     schedule_file: str
     stats_file: str
 
@@ -80,21 +92,29 @@ class OutputConfig:
 @dataclass
 class CyclicExecutiveConfig:
     """Multi-cycle executive configuration nested under the major hypercycle."""
+
     enable_cyclic_mode: bool = False
     minor_cycle_duration_s: float = 10.0
-    minor_cycle_durations_s: Optional[List[float]] = None  # None for uniform cycles, or list of durations for variable-length cycles
+    minor_cycle_durations_s: list[float] | None = (
+        None  # None for uniform cycles, or list of durations for variable-length cycles
+    )
     enable_packet_carryover: bool = True
     max_carryover_cycles: int = 3
     carryover_priority_boost: float = 0.0
-    deadline_mode: str = "period"  # "period" (D = r + T) | "slack" (D = r + slack * min_ToA)
+    deadline_mode: str = (
+        "period"  # "period" (D = r + T) | "slack" (D = r + slack * min_ToA)
+    )
     minor_cycle_duration_ms: int = 0  # derived (default / uniform duration)
-    minor_cycle_durations_ms: List[int] = field(default_factory=list)  # derived (heterogeneous durations if specified)
+    minor_cycle_durations_ms: list[int] = field(
+        default_factory=list,
+    )  # derived (heterogeneous durations if specified)
 
-    def __post_init__(self):
-        self.minor_cycle_duration_ms = int(round(self.minor_cycle_duration_s * 1000))
+    def __post_init__(self) -> None:
+        """Convert configured seconds to integer milliseconds."""
+        self.minor_cycle_duration_ms = round(self.minor_cycle_duration_s * 1000)
         if self.minor_cycle_durations_s:
             self.minor_cycle_durations_ms = [
-                int(round(d * 1000)) for d in self.minor_cycle_durations_s
+                round(d * 1000) for d in self.minor_cycle_durations_s
             ]
         else:
             self.minor_cycle_durations_ms = []
@@ -103,27 +123,32 @@ class CyclicExecutiveConfig:
 @dataclass
 class SimConfig:
     """Top-level configuration container."""
+
     network: NetworkConfig
     gateway: GatewayConfig
     traffic: TrafficConfig
     lora_phy: LoRaPhyConfig
-    toa_mode: str                 # "real" | "synthetic"
+    toa_mode: str  # "real" | "synthetic"
     validation: ValidationConfig
     output: OutputConfig
     energy: EnergyConfig = field(default_factory=EnergyConfig)
-    cyclic_executive: CyclicExecutiveConfig = field(default_factory=CyclicExecutiveConfig)
+    cyclic_executive: CyclicExecutiveConfig = field(
+        default_factory=CyclicExecutiveConfig,
+    )
 
     @property
     def num_machines(self) -> int:
+        """Return the number of channel and spreading-factor pairs."""
         return self.network.num_channels * len(self.network.spreading_factors)
 
 
 def load_config(path: str = "config.json") -> SimConfig:
     """Load and validate simulation configuration from a JSON file."""
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"Config file not found: {path}")
+    if not Path(path).is_file():
+        msg = f"Config file not found: {path}"
+        raise FileNotFoundError(msg)
 
-    with open(path, "r") as f:
+    with Path(path).open() as f:
         raw = json.load(f)
 
     net = raw["network"]
@@ -194,36 +219,81 @@ def load_config(path: str = "config.json") -> SimConfig:
         ),
     )
 
+    _validate_network(config)
+    _validate_traffic(config)
+    _validate_cycles(config)
+    return config
+
+
+def _validate_network(config: SimConfig) -> None:
     net = config.network
-    traf = config.traffic
-    phy = config.lora_phy
-    cyc = config.cyclic_executive
     if net.num_channels <= 0 or net.hypercycle_duration_ms <= 0:
-        raise ValueError("A positive channel count and millisecond horizon are required")
-    if (not net.spreading_factors or len(set(net.spreading_factors)) != len(net.spreading_factors)
-            or any(sf not in range(7, 13) for sf in net.spreading_factors)):
-        raise ValueError("spreading_factors must be distinct values from 7 to 12")
+        msg = "A positive channel count and millisecond horizon are required"
+        raise ValueError(msg)
+    if (
+        not net.spreading_factors
+        or len(set(net.spreading_factors)) != len(net.spreading_factors)
+        or any(sf not in range(7, 13) for sf in net.spreading_factors)
+    ):
+        msg = "spreading_factors must be distinct values from 7 to 12"
+        raise ValueError(msg)
     if net.duty_cycle_limit is not None and not 0 < net.duty_cycle_limit <= 1:
-        raise ValueError("duty_cycle_limit must be in (0, 1] or null")
+        msg = "duty_cycle_limit must be in (0, 1] or null"
+        raise ValueError(msg)
+
+
+def _validate_traffic(config: SimConfig) -> None:
+    traf = config.traffic
+    cyc = config.cyclic_executive
     if config.gateway.max_concurrent_demodulations <= 0 or traf.num_end_devices <= 0:
-        raise ValueError("Positive demodulator and device counts are required")
+        msg = "Positive demodulator and device counts are required"
+        raise ValueError(msg)
     if not traf.periods_s or any(int(p * 1000) <= 0 for p in traf.periods_s):
-        raise ValueError("periods_s must contain positive millisecond periods")
-    if not traf.payload_sizes_bytes or any(size < 0 for size in traf.payload_sizes_bytes):
-        raise ValueError("payload_sizes_bytes must contain nonnegative payload sizes")
-    if len(traf.priority_range) != 2 or traf.priority_range[0] > traf.priority_range[1]:
-        raise ValueError("priority_range must contain an ordered pair")
+        msg = "periods_s must contain positive millisecond periods"
+        raise ValueError(msg)
+    if not traf.payload_sizes_bytes or any(
+        size < 0 for size in traf.payload_sizes_bytes
+    ):
+        msg = "payload_sizes_bytes must contain nonnegative payload sizes"
+        raise ValueError(msg)
+    bounds_count = 2
+    if (
+        len(traf.priority_range) != bounds_count
+        or traf.priority_range[0] > traf.priority_range[1]
+    ):
+        msg = "priority_range must contain an ordered pair"
+        raise ValueError(msg)
     if traf.deadline_slack_factor < 1 or cyc.deadline_mode not in ("period", "slack"):
-        raise ValueError("Select period or slack deadlines with deadline_slack_factor >= 1")
+        msg = "Select period or slack deadlines with deadline_slack_factor >= 1"
+        raise ValueError(msg)
+
+
+def _validate_cycles(config: SimConfig) -> None:
+    net = config.network
+    cyc = config.cyclic_executive
+    phy = config.lora_phy
     if config.toa_mode not in ("real", "synthetic"):
-        raise ValueError("toa_mode must be real or synthetic")
+        msg = "toa_mode must be real or synthetic"
+        raise ValueError(msg)
     if phy.bandwidth_hz <= 0 or phy.coding_rate not in range(1, 5):
-        raise ValueError("A positive bandwidth and coding rate 1 to 4 are required")
+        msg = "A positive bandwidth and coding rate 1 to 4 are required"
+        raise ValueError(msg)
     if cyc.enable_cyclic_mode:
         if cyc.minor_cycle_durations_ms:
-            if min(cyc.minor_cycle_durations_ms) <= 0 or sum(cyc.minor_cycle_durations_ms) != net.hypercycle_duration_ms:
-                raise ValueError("Positive minor cycle durations must sum to the hypercycle duration")
-        elif cyc.minor_cycle_duration_ms <= 0 or net.hypercycle_duration_ms % cyc.minor_cycle_duration_ms:
-            raise ValueError("Hypercycle duration must be divisible by a positive minor cycle duration")
-
-    return config
+            if (
+                min(cyc.minor_cycle_durations_ms) <= 0
+                or sum(cyc.minor_cycle_durations_ms) != net.hypercycle_duration_ms
+            ):
+                msg = (
+                    "Positive minor cycle durations must sum to the hypercycle duration"
+                )
+                raise ValueError(msg)
+        elif (
+            cyc.minor_cycle_duration_ms <= 0
+            or net.hypercycle_duration_ms % cyc.minor_cycle_duration_ms
+        ):
+            msg = (
+                "Hypercycle duration must be divisible by a positive minor "
+                "cycle duration"
+            )
+            raise ValueError(msg)

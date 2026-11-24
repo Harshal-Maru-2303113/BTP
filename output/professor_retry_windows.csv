@@ -1,0 +1,5 @@
+retx_s,tdma_s,released,first_attempt_delivered,retry_delivered,delivered,pending_at_end
+0,98,2420,1807,0,1807,0
+5,91,2420,1842,259,2101,1
+10,86,2420,1832,284,2116,4
+15,81,2420,1823,298,2121,5

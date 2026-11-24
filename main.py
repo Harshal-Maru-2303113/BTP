@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-LoRaWAN Hypercycle Scheduler — Main Entry Point
+"""LoRaWAN Hypercycle Scheduler — Main Entry Point
 
 Orchestrates the full simulation pipeline:
   1. Load configuration
@@ -13,32 +12,31 @@ Orchestrates the full simulation pipeline:
   8. Write output
 """
 
-import sys
-import os
-import time
 import argparse
-import json
+import os
+import sys
+import time
 
 # Ensure project root is on the path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config_loader import load_config
-from packet_generator import create_machines, generate_packets
-from lorawan_toa import compute_toa_matrix
-from lorawan_energy import compute_energy_matrix
 from data_structures import CyclicScheduleResult
-from scheduler.lorawan_scheduler import lorawan_hypercycle_scheduler
-from scheduler.cyclic_hypercycle_wrapper import run_cyclic_hypercycle_scheduler
-from validator.invariant_checker import check_schedule_validity, InvariantError
-from validator.feasibility_certificate import compute_feasibility_bound
-from stats import compute_stats
+from lorawan_energy import compute_energy_matrix
+from lorawan_toa import compute_toa_matrix
 from output_writer import write_schedule, write_stats
+from packet_generator import create_machines, generate_packets
+from scheduler.cyclic_hypercycle_wrapper import run_cyclic_hypercycle_scheduler
+from scheduler.lorawan_scheduler import lorawan_hypercycle_scheduler
+from stats import compute_stats
+from validator.feasibility_certificate import compute_feasibility_bound
+from validator.invariant_checker import InvariantError, check_schedule_validity
 
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
-        description="LoRaWAN Hypercycle Scheduler Simulation"
+        description="LoRaWAN Hypercycle Scheduler Simulation",
     )
     parser.add_argument(
         "--config", "-c", default="config.json",
@@ -46,11 +44,17 @@ def main():
     )
     parser.add_argument(
         "--cyclic", "-y", action="store_true",
-        help="Enable cyclic executive mode (minor cycles under hypercycle with packet carryover)",
+        help=(
+            "Enable cyclic executive mode "
+            "(minor cycles under hypercycle with packet carryover)"
+        ),
     )
     parser.add_argument(
         "--certify", action="store_true",
-        help="Print the proven makespan lower bound against H and exit without scheduling",
+        help=(
+            "Print the proven makespan lower bound against H "
+            "and exit without scheduling"
+        ),
     )
     parser.add_argument(
         "--ilp", action="store_true",
@@ -73,7 +77,7 @@ def main():
     H_ms = config.network.hypercycle_duration_ms
     max_demod = config.gateway.max_concurrent_demodulations
 
-    print(f"\n[Config]")
+    print("\n[Config]")
     print(f"  Channels       : {config.network.num_channels}")
     print(f"  SFs            : {config.network.spreading_factors}")
     print(f"  Machines (m)   : {config.num_machines}")
@@ -90,7 +94,7 @@ def main():
     n = len(packets)
     m = len(machines)
 
-    print(f"\n[Traffic Generation]")
+    print("\n[Traffic Generation]")
     print(f"  End devices    : {config.traffic.num_end_devices}")
     print(f"  Total packets  : {n}")
     print(f"  Machines       : {m}")
@@ -149,12 +153,12 @@ def main():
     # ================================================================ #
     bound = compute_feasibility_bound(packets, machines, P, H_ms, E)
     if args.certify or args.verbose:
-        print(f"\n[Feasibility Bound]")
+        print("\n[Feasibility Bound]")
         print(f"  Lower Bound on OPT : {bound['lower_bound_opt_ms']} ms")
         print(f"  Hypercycle (H)     : {H_ms} ms")
         print(f"  Verdict            : {bound['verdict']}")
         if bound["verdict"] == "UNDECIDED":
-            print(f"  Bound <= H proves nothing; run the scheduler to check deadlines and demod.")
+            print("  Bound <= H proves nothing; run the scheduler to check deadlines and demod.")
     if args.certify:
         return
 
@@ -186,7 +190,7 @@ def main():
             enable_energy_opt=enable_energy,
         )
     else:
-        print(f"\n[Scheduling] Running LoRaWAN Hypercycle Scheduler...")
+        print("\n[Scheduling] Running LoRaWAN Hypercycle Scheduler...")
         t0 = time.time()
         result = lorawan_hypercycle_scheduler(
             packets=packets,
@@ -233,9 +237,9 @@ def main():
     run_ilp = args.ilp or config.validation.run_ilp_comparison
 
     if run_ilp and is_cyclic:
-        print(f"\n[ILP Solver] Skipped: the bound holds per minor cycle, not for the whole hypercycle.")
+        print("\n[ILP Solver] Skipped: the bound holds per minor cycle, not for the whole hypercycle.")
     elif run_ilp and result.phase1_packet_ids:
-        print(f"\n[ILP Solver] Computing OPT for the Phase 1 packets on all machines...")
+        print("\n[ILP Solver] Computing OPT for the Phase 1 packets on all machines...")
 
         from validator.ilp_solver import ilp_optimal_makespan
 
@@ -254,19 +258,19 @@ def main():
             print(f"  Ratio (Load / ILP)  : {ratio:.4f}")
             print(f"  Solved in           : {t_ilp:.3f}s")
         else:
-            print(f"  ILP solver returned no solution.")
+            print("  ILP solver returned no solution.")
 
     # ================================================================ #
     # 6. Validate Schedule                                              #
     # ================================================================ #
     if config.validation.check_invariants and result.entries:
-        print(f"\n[Validation]")
+        print("\n[Validation]")
         try:
             val_info = check_schedule_validity(
                 result.entries, machines, H_ms, max_demod,
             )
-            print(f"  Per-channel non-preemption : OK")
-            print(f"  Release + deadline + once  : OK")
+            print("  Per-channel non-preemption : OK")
+            print("  Release + deadline + once  : OK")
             print(f"  Max concurrent demod       : "
                   f"{val_info.get('max_concurrent_demod', val_info.get('max_concurrent', 0))}/{max_demod}")
             print(f"  Demod limit OK             : {val_info['demod_limit_ok']}")
@@ -295,13 +299,13 @@ def main():
     # ================================================================ #
     # 8. Write Output                                                   #
     # ================================================================ #
-    print(f"\n[Output]")
+    print("\n[Output]")
     write_schedule(result, config.output.schedule_file)
     write_stats(sim_stats, config.output.stats_file)
 
     # ---- Console summary ---- #
     print(f"\n{'=' * 60}")
-    print(f"  SIMULATION COMPLETE")
+    print("  SIMULATION COMPLETE")
     print(f"{'=' * 60}")
     drop_pct = 100.0 * len(result.dropped_packet_ids) / max(n, 1)
     print(f"  Packets: {len(result.entries)} scheduled, "

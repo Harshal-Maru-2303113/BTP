@@ -1,5 +1,4 @@
-"""
-Brute-Force Optimal vs. 2-Approximation Comparator
+"""Brute-Force Optimal vs. 2-Approximation Comparator.
 
 Provides:
   1. Naive unpruned exhaustive Brute-Force solver (exact baseline)
@@ -9,30 +8,29 @@ Provides:
   5. Comparison of the scheduled simulation output against a lower bound and the best makespan found
 """
 
-import sys
 import os
+import sys
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import itertools
+import math
 import time
 from fractions import Fraction
-import math
-import itertools
-from typing import List, Tuple, Dict, Optional
 
-from data_structures import INF, Machine, Packet
-from config_loader import load_config
-from packet_generator import create_machines, generate_packets
-from lorawan_toa import compute_toa_matrix, compute_cost_matrix
 from approximation.binary_search import find_2approx_assignment
 from approximation.graph_utils import compute_loads
+from config_loader import load_config
+from data_structures import INF
+from lorawan_toa import compute_cost_matrix, compute_toa_matrix
+from packet_generator import create_machines, generate_packets
 
 
 def naive_bruteforce_makespan(
     n: int, m: int,
-    P: List[List[int]],
-) -> Tuple[int, List[int], float]:
-    """
-    Completely unpruned, exhaustive Brute-Force solver.
+    P: list[list[int]],
+) -> tuple[int, list[int], float]:
+    """Completely unpruned, exhaustive Brute-Force solver.
 
     Evaluates every feasible assignment in Pi_{i=0}^{n-1} {j : P[i][j] < INF}.
     Has zero heuristics, zero pruning, zero approximations.
@@ -61,9 +59,8 @@ def naive_bruteforce_makespan(
     return best_cmax, best_assignment, elapsed
 
 
-def theoretical_lower_bound(n: int, m: int, P: List[List[int]]) -> int:
-    """
-    Proven lower bound on OPT from three facts:
+def theoretical_lower_bound(n: int, m: int, P: list[list[int]]) -> int:
+    """Proven lower bound on OPT from three facts:
 
     1. Some machine runs the longest job: OPT >= max_i min_j P_ij.
     2. Jobs sharing an eligible machine set S need at least their total minimum
@@ -98,7 +95,7 @@ def theoretical_lower_bound(n: int, m: int, P: List[List[int]]) -> int:
     return max(lb, group_bound, capacity_bound)
 
 
-def compute_greedy_lpt_ub(n: int, m: int, P: List[List[int]]) -> Tuple[int, List[int]]:
+def compute_greedy_lpt_ub(n: int, m: int, P: list[list[int]]) -> tuple[int, list[int]]:
     """Fast LPT greedy heuristic to seed Branch-and-Bound with a tight upper bound."""
     min_toas = [min((P[i][j] for j in range(m) if P[i][j] < INF), default=INF) for i in range(n)]
     order = sorted(range(n), key=lambda i: min_toas[i], reverse=True)
@@ -116,12 +113,11 @@ def compute_greedy_lpt_ub(n: int, m: int, P: List[List[int]]) -> Tuple[int, List
 
 def exact_optimal_makespan(
     n: int, m: int,
-    P: List[List[int]],
+    P: list[list[int]],
     initial_ub: int = 10**9,
     time_limit_s: float = 120.0,
-) -> Tuple[int, List[int], float, bool]:
-    """
-    Branch-and-Bound solver for the OPT makespan.
+) -> tuple[int, list[int], float, bool]:
+    """Branch-and-Bound solver for the OPT makespan.
 
     Returns (makespan, assignment, elapsed_s, proven). proven is False if the
     time limit stopped the search: the makespan is then only the best one found.
@@ -176,7 +172,7 @@ def exact_optimal_makespan(
 
     timed_out = False
 
-    def bb(idx: int, current_max_load: int):
+    def bb(idx: int, current_max_load: int) -> None:
         nonlocal best_cmax, best_assignment, timed_out
         if timed_out or (time.time() - t_start) > time_limit_s:
             timed_out = True
@@ -230,13 +226,11 @@ def exact_optimal_makespan(
 
 
 def verify_bruteforce_soundness(num_trials: int = 25) -> bool:
-    """
-    Check that exact_optimal_makespan matches naive_bruteforce_makespan on
+    """Check that exact_optimal_makespan matches naive_bruteforce_makespan on
     randomized test instances. This is evidence, not a proof.
     """
     import random
     rng = random.Random(42)
-    all_matched = True
 
     print("\n--- Verifying Exact Solver against Naive Brute Force (Ground Truth) ---")
     for trial in range(num_trials):
@@ -259,10 +253,8 @@ def verify_bruteforce_soundness(num_trials: int = 25) -> bool:
     return True
 
 
-def run_makespan_comparison_benchmark(config_path: str = "config.json") -> Dict:
-    """
-    Run empirical approximation ratio benchmark on multiple instance sizes.
-    """
+def run_makespan_comparison_benchmark(config_path: str = "config.json") -> dict:
+    """Run empirical approximation ratio benchmark on multiple instance sizes."""
     config = load_config(config_path)
     machines = create_machines(config)
     all_packets = generate_packets(config, machines)
@@ -285,14 +277,14 @@ def run_makespan_comparison_benchmark(config_path: str = "config.json") -> Dict:
 
         # 2-Approximation
         t0 = time.time()
-        alpha_approx, w_star = find_2approx_assignment(
+        alpha_approx, _w_star = find_2approx_assignment(
             n, m, P, C, b, H_ms=config.network.hypercycle_duration_ms,
         )
         t_approx = time.time() - t0
         cmax_approx = max(compute_loads(n, m, P, alpha_approx))
 
         # Exact Brute Force / Branch & Bound
-        opt_cmax, alpha_opt, t_opt, proven = exact_optimal_makespan(
+        opt_cmax, _alpha_opt, t_opt, proven = exact_optimal_makespan(
             n, m, P, initial_ub=cmax_approx + 1, time_limit_s=30.0,
         )
         opt_cmax = min(opt_cmax, cmax_approx)  # initial_ub is a bound, not a found solution
@@ -317,9 +309,8 @@ def run_makespan_comparison_benchmark(config_path: str = "config.json") -> Dict:
     return results
 
 
-def compare_scheduled_packets_opt(config_path: str = "config.json") -> Dict:
-    """
-    Compare the machine load in output/schedule.json with a lower bound and the
+def compare_scheduled_packets_opt(config_path: str = "config.json") -> dict:
+    """Compare the machine load in output/schedule.json with a lower bound and the
     best makespan found for the scheduled packets on ALL machines.
 
     The 2-approximation bound holds against OPT of the Phase 1 candidates, so a
@@ -331,7 +322,7 @@ def compare_scheduled_packets_opt(config_path: str = "config.json") -> Dict:
         print("  output/schedule.json not found. Run main.py first.")
         return {}
 
-    with open(schedule_path, "r") as f:
+    with open(schedule_path) as f:
         sched_data = json.load(f)
 
     config = load_config(config_path)
@@ -352,7 +343,7 @@ def compare_scheduled_packets_opt(config_path: str = "config.json") -> Dict:
     sched_machine_makespan = max(mach_loads)
 
     lb = theoretical_lower_bound(n_sched, m, P_sched)
-    best, _, t_opt, proven = exact_optimal_makespan(n_sched, m, P_sched, time_limit_s=5.0)
+    best, _, _t_opt, proven = exact_optimal_makespan(n_sched, m, P_sched, time_limit_s=5.0)
 
     print("\n" + "=" * 80)
     print(f"  SCHEDULED PACKETS (N = {n_sched}) BOUND COMPARISON, {m} MACHINES")

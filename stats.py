@@ -1,27 +1,25 @@
-"""
-Simulation statistics computation.
+"""Simulation statistics computation.
 
 Computes per-SF, per-channel, and aggregate metrics from the schedule.
 """
 
-from typing import List, Dict, Any, Optional
 from collections import defaultdict
+from typing import Any
 
-from data_structures import Packet, Machine, ScheduleEntry, ScheduleResult
+from data_structures import Machine, Packet, ScheduleResult
 
 
 def compute_stats(
     result: ScheduleResult,
-    packets: List[Packet],
-    machines: List[Machine],
-    P_full: List[List[int]],
+    packets: list[Packet],
+    machines: list[Machine],
+    _P_full: list[list[int]],
     H_ms: int,
     max_demod: int,
-    ilp_opt: Optional[int] = None,
+    ilp_opt: int | None = None,
     ilp_proven: bool = False,
-) -> Dict[str, Any]:
-    """
-    Compute comprehensive simulation statistics.
+) -> dict[str, Any]:
+    """Compute comprehensive simulation statistics.
 
     Returns a dict ready for JSON serialisation.
     """
@@ -30,7 +28,7 @@ def compute_stats(
     n_scheduled = len(result.entries)
     n_dropped = len(result.dropped_packet_ids)
 
-    stats: Dict[str, Any] = {}
+    stats: dict[str, Any] = {}
 
     # ---- Summary ---- #
     stats["summary"] = {
@@ -42,7 +40,7 @@ def compute_stats(
         "machine_makespan_ms": result.machine_makespan_ms,
         "hypercycle_ms": H_ms,
         "makespan_utilisation_pct": round(
-            100.0 * result.makespan_ms / max(H_ms, 1), 2
+            100.0 * result.makespan_ms / max(H_ms, 1), 2,
         ),
         "approx_w_star": result.approx_ratio_w,
         "feasible": result.feasible,
@@ -69,8 +67,8 @@ def compute_stats(
         }
 
     # ---- Per-SF load distribution ---- #
-    sf_loads: Dict[int, int] = defaultdict(int)
-    sf_counts: Dict[int, int] = defaultdict(int)
+    sf_loads: dict[int, int] = defaultdict(int)
+    sf_counts: dict[int, int] = defaultdict(int)
     for e in result.entries:
         sf_loads[e.sf] += (e.finish_time - e.start_time)
         sf_counts[e.sf] += 1
@@ -80,15 +78,15 @@ def compute_stats(
             "num_packets": sf_counts.get(sf, 0),
             "total_airtime_ms": sf_loads.get(sf, 0),
             "avg_toa_ms": round(
-                sf_loads.get(sf, 0) / max(sf_counts.get(sf, 0), 1), 1
+                sf_loads.get(sf, 0) / max(sf_counts.get(sf, 0), 1), 1,
             ),
         }
-        for sf in sorted(set(mach.sf for mach in machines))
+        for sf in sorted({mach.sf for mach in machines})
     }
 
     # ---- Per-channel utilisation ---- #
-    ch_loads: Dict[int, int] = defaultdict(int)
-    ch_counts: Dict[int, int] = defaultdict(int)
+    ch_loads: dict[int, int] = defaultdict(int)
+    ch_counts: dict[int, int] = defaultdict(int)
     for e in result.entries:
         ch_loads[e.channel] += (e.finish_time - e.start_time)
         ch_counts[e.channel] += 1
@@ -98,15 +96,15 @@ def compute_stats(
             "num_packets": ch_counts.get(ch, 0),
             "total_airtime_ms": ch_loads.get(ch, 0),
             "utilisation_pct": round(
-                100.0 * ch_loads.get(ch, 0) / max(H_ms, 1), 2
+                100.0 * ch_loads.get(ch, 0) / max(H_ms, 1), 2,
             ),
         }
-        for ch in sorted(set(mach.channel for mach in machines))
+        for ch in sorted({mach.channel for mach in machines})
     }
 
     # ---- Per-machine load ---- #
-    mach_loads: Dict[int, int] = defaultdict(int)
-    mach_counts: Dict[int, int] = defaultdict(int)
+    mach_loads: dict[int, int] = defaultdict(int)
+    mach_counts: dict[int, int] = defaultdict(int)
     for e in result.entries:
         mach_loads[e.machine_id] += (e.finish_time - e.start_time)
         mach_counts[e.machine_id] += 1
@@ -117,7 +115,7 @@ def compute_stats(
             "num_packets": mach_counts.get(mid, 0),
             "total_airtime_ms": mach_loads.get(mid, 0),
             "utilisation_pct": round(
-                100.0 * mach_loads.get(mid, 0) / max(H_ms, 1), 2
+                100.0 * mach_loads.get(mid, 0) / max(H_ms, 1), 2,
             ),
         }
         for mid in range(m)

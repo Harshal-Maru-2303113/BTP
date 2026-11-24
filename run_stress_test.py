@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Stress Test & Worst-Case Benchmark Suite for LoRaWAN Packet Scheduling
+"""Stress Test & Worst-Case Benchmark Suite for LoRaWAN Packet Scheduling
 
 Tests the GMW Combinatorial 2-Approximation Algorithm against heuristic baselines:
   - Random Assignment (Pure ALOHA baseline)
@@ -18,26 +17,25 @@ Across 5 comprehensive test suites:
 Outputs structured JSON to output/stress_test_results.json and prints summary tables.
 """
 
-import sys
-import os
-import time
 import json
-import math
-from typing import Dict, List, Any, Optional
+import os
+import sys
+import time
+from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from data_structures import INF
-from config_loader import load_config
-from packet_generator import create_machines, generate_packets
-from lorawan_toa import compute_toa_matrix, compute_cost_matrix
 from approximation.binary_search import find_2approx_assignment
 from approximation.graph_utils import compute_loads
 from baselines import run_all_baselines
+from config_loader import load_config
+from data_structures import INF
+from lorawan_toa import compute_cost_matrix, compute_toa_matrix
+from packet_generator import create_machines, generate_packets
 from validator.bruteforce_comparator import theoretical_lower_bound
 
 
-def solve_instance(P: List[List[int]], m: int, n: int, H_ms: Optional[int] = None) -> Dict[str, Any]:
+def solve_instance(P: list[list[int]], m: int, n: int, H_ms: int | None = None) -> dict[str, Any]:
     """Run 2-approximation and all baselines on an instance matrix P."""
     b = 1.0 + 1.0 / m if m > 0 else 2.0
     C = compute_cost_matrix(P, m)
@@ -53,7 +51,8 @@ def solve_instance(P: List[List[int]], m: int, n: int, H_ms: Optional[int] = Non
     t_2a = time.time() - t0
     ms_2a = max(compute_loads(n, m, P, alpha_2a)) if alpha_2a else None
 
-    # w* <= OPT and the analytic bound <= OPT, so ratios are upper bounds on ratio to OPT.
+    # w* <= OPT and the analytic bound <= OPT,
+    # so ratios are upper bounds on ratio to OPT.
     lower_bound = max(w_star, theoretical_lower_bound(n, m, P))
 
     # Baselines
@@ -72,7 +71,7 @@ def solve_instance(P: List[List[int]], m: int, n: int, H_ms: Optional[int] = Non
             "time_s": round(t_2a, 4),
             "feasible": ms_2a is not None,
         },
-        "baselines": {}
+        "baselines": {},
     }
 
     for name in ["Greedy Least-Loaded", "Min-Min", "Max-Min", "Random Assignment"]:
@@ -92,7 +91,7 @@ def solve_instance(P: List[List[int]], m: int, n: int, H_ms: Optional[int] = Non
 # Suite Generators
 # ──────────────────────────────────────────────────────────────────────
 
-def run_suite_1_lorawan_scale(config_path: str = "config.json") -> List[Dict[str, Any]]:
+def run_suite_1_lorawan_scale(config_path: str = "config.json") -> list[dict[str, Any]]:
     """Suite 1: Scaled LoRaWAN Density with 48 machines."""
     config = load_config(config_path)
     suite_results = []
@@ -115,9 +114,8 @@ def run_suite_1_lorawan_scale(config_path: str = "config.json") -> List[Dict[str
     return suite_results
 
 
-def run_suite_2_graham_anomalies() -> List[Dict[str, Any]]:
-    """
-    Suite 2: Graham (1966) Worst-Case List-Scheduling Instances.
+def run_suite_2_graham_anomalies() -> list[dict[str, Any]]:
+    """Suite 2: Graham (1966) Worst-Case List-Scheduling Instances.
     Identical machines: m*(m-1) jobs of size 1, followed by 1 job of size m.
     Greedy reaches (2 - 1/m) * OPT on this instance.
     """
@@ -138,9 +136,8 @@ def run_suite_2_graham_anomalies() -> List[Dict[str, Any]]:
     return suite_results
 
 
-def run_suite_3_min_min_starvation() -> List[Dict[str, Any]]:
-    """
-    Suite 3: Min-Min Job Starvation / Bottleneck Contention.
+def run_suite_3_min_min_starvation() -> list[dict[str, Any]]:
+    """Suite 3: Min-Min Job Starvation / Bottleneck Contention.
     Machine 0 is shared/fast for small jobs, but is the ONLY feasible machine
     for several large bottleneck jobs.
     Min-Min floods Machine 0 with small jobs first, leaving large jobs to pile up.
@@ -180,9 +177,8 @@ def run_suite_3_min_min_starvation() -> List[Dict[str, Any]]:
     return suite_results
 
 
-def run_suite_4_max_min_traps() -> List[Dict[str, Any]]:
-    """
-    Suite 4: Max-Min Machine Heterogeneity Trap.
+def run_suite_4_max_min_traps() -> list[dict[str, Any]]:
+    """Suite 4: Max-Min Machine Heterogeneity Trap.
     Asymmetric machine speeds (e.g. SF7 fast channel vs SF12 slow channels).
     Max-Min assigns large jobs to fast machines, pushing subsequent jobs
     into slow machines or starving dedicated channels.
@@ -212,9 +208,8 @@ def run_suite_4_max_min_traps() -> List[Dict[str, Any]]:
     return suite_results
 
 
-def run_suite_5_unrelated_adversarial() -> List[Dict[str, Any]]:
-    """
-    Suite 5: Unrelated Machines Hard Contention (R || C_max Adversary).
+def run_suite_5_unrelated_adversarial() -> list[dict[str, Any]]:
+    """Suite 5: Unrelated Machines Hard Contention (R || C_max Adversary).
     Restricted machine subsets with coupled channel dependencies where
     myopic greedy heuristics trigger severe cascading overloads.
     """
@@ -254,11 +249,14 @@ def run_suite_5_unrelated_adversarial() -> List[Dict[str, Any]]:
 # Main Runner & Formatter
 # ──────────────────────────────────────────────────────────────────────
 
-def print_suite_table(title: str, results: List[Dict[str, Any]]):
+def print_suite_table(title: str, results: list[dict[str, Any]]):
     print(f"\n{'='*90}")
     print(f"  {title}")
     print(f"{'='*90}")
-    hdr = f"{'Instance / Configuration':<36} {'LB (ms)':>8} {'2-Approx':>10} {'Greedy LL':>11} {'Min-Min':>10} {'Max-Min':>10} {'Random':>10}"
+    hdr = (
+        f"{'Instance / Configuration':<36} {'LB (ms)':>8} {'2-Approx':>10} "
+        f"{'Greedy LL':>11} {'Min-Min':>10} {'Max-Min':>10} {'Random':>10}"
+    )
     print(hdr)
     print("─" * len(hdr))
 

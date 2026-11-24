@@ -1,5 +1,4 @@
-"""
-ILP Optimal Makespan Solver (PuLP).
+"""ILP Optimal Makespan Solver (PuLP).
 
 Formulates the exact unrelated machine scheduling problem as an integer
 linear program to find the true OPT for comparison with the 2-approximation:
@@ -12,30 +11,36 @@ linear program to find the true OPT for comparison with the 2-approximation:
 A run that hits the time limit returns its best value with proven=False.
 """
 
-from typing import List, Tuple, Optional
 from data_structures import INF
+from validator.bruteforce_comparator import exact_optimal_makespan
+
+BINARY_CUTOFF = 0.5
 
 
-def _branch_and_bound(n, m, P, time_limit_s):
-    from validator.bruteforce_comparator import exact_optimal_makespan
-    opt, alpha, _, proven = exact_optimal_makespan(n, m, P, time_limit_s=float(time_limit_s))
+def _branch_and_bound(
+    n: int, m: int, toas: list[list[int]], time_limit_s: float,
+) -> tuple[int, list[int], bool]:
+
+    opt, alpha, _, proven = exact_optimal_makespan(
+        n, m, toas, time_limit_s=float(time_limit_s),
+    )
     return opt, alpha, proven
 
 
 def ilp_optimal_makespan(
-    n: int, m: int,
-    P: List[List[int]],
+    n: int,
+    m: int,
+    P: list[list[int]],
     time_limit_s: int = 60,
-) -> Tuple[Optional[int], Optional[List[int]], bool]:
-    """
-    Solve exact unrelated machine makespan minimization using PuLP.
+) -> tuple[int | None, list[int] | None, bool]:
+    """Solve exact unrelated machine makespan minimization using PuLP.
 
     Parameters
     ----------
     n, m : int
         Number of jobs and machines.
     P : list[list[int]]
-        n × m ToA matrix (INF for infeasible).
+        n by m ToA matrix (INF for infeasible).
     time_limit_s : int
         Solver time limit in seconds.
 
@@ -45,6 +50,7 @@ def ilp_optimal_makespan(
         proven is True only if the solver proved optimality. Falls back to
         branch-and-bound if PuLP or a solver is missing. (None, None, False)
         if the instance is infeasible or no solution was found.
+
     """
     if not n:
         return 0, [], True
@@ -53,6 +59,7 @@ def ilp_optimal_makespan(
 
     try:
         import pulp
+
         solvers = pulp.listSolvers(onlyAvailable=True)
     except ImportError:
         solvers = []
@@ -66,12 +73,14 @@ def ilp_optimal_makespan(
     new_var = getattr(prob, "add_variable", pulp.LpVariable)
     x = {
         (i, j): new_var(f"x_{i}_{j}", cat="Binary")
-        for i in range(n) for j in range(m) if P[i][j] < INF
+        for i in range(n)
+        for j in range(m)
+        if P[i][j] < INF
     }
-    C_max = new_var("C_max", lowBound=0, cat="Integer")
+    makespan_var = new_var("C_max", lowBound=0, cat="Integer")
 
     # Objective: minimise makespan
-    prob += C_max
+    prob += makespan_var
 
     # Constraint 1: each job assigned to exactly one machine
     for i in range(n):
@@ -82,18 +91,18 @@ def ilp_optimal_makespan(
         assigned_jobs = [i for i in range(n) if (i, j) in x]
         if assigned_jobs:
             prob += (
-                pulp.lpSum(P[i][j] * x[i, j] for i in assigned_jobs) <= C_max,
+                pulp.lpSum(P[i][j] * x[i, j] for i in assigned_jobs) <= makespan_var,
                 f"load_{j}",
             )
 
     outcome = prob.solve(pulp.getSolver(solvers[0], timeLimit=time_limit_s, msg=False))
 
-    if pulp.value(C_max) is None:
+    if pulp.value(makespan_var) is None:
         return None, None, False
 
     alpha = [-1] * n
     for (i, j), var in x.items():
-        if pulp.value(var) is not None and pulp.value(var) > 0.5:
+        if pulp.value(var) is not None and pulp.value(var) > BINARY_CUTOFF:
             alpha[i] = j
     if any(a < 0 for a in alpha):
         return None, None, False

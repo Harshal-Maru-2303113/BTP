@@ -1,5 +1,4 @@
-"""
-Packet and input generator.
+"""Packet and input generator.
 
 Generates harmonic periodic traffic for the LoRaWAN hypercycle scheduler.
 Each end-device is assigned a random (period, payload_size, priority) tuple,
@@ -7,21 +6,18 @@ and all instances within the hypercycle [0, H) are expanded.
 """
 
 import random
-import math
-from typing import List, Tuple
 
-from data_structures import Packet, Machine
 from config_loader import SimConfig
+from data_structures import Machine, Packet
 from lorawan_toa import packet_toa_ms
 
 
-def create_machines(config: SimConfig) -> List[Machine]:
-    """
-    Create m = N_ch × N_sf machines, one per (SF, channel) pair.
+def create_machines(config: SimConfig) -> list[Machine]:
+    """Create m = N_ch × N_sf machines, one per (SF, channel) pair.
 
     Machine ordering: channel-major (all SFs for CH0, then CH1, …).
     """
-    machines: List[Machine] = []
+    machines: list[Machine] = []
     mid = 0
     for ch in range(config.network.num_channels):
         for sf in config.network.spreading_factors:
@@ -30,10 +26,8 @@ def create_machines(config: SimConfig) -> List[Machine]:
     return machines
 
 
-def generate_packets(config: SimConfig,
-                     machines: List[Machine]) -> List[Packet]:
-    """
-    Generate all packet instances for one hypercycle [0, H).
+def generate_packets(config: SimConfig, machines: list[Machine]) -> list[Packet]:
+    """Generate all packet instances for one hypercycle [0, H).
 
     Workflow
     --------
@@ -45,18 +39,21 @@ def generate_packets(config: SimConfig,
        release + slack_factor x min feasible ToA ("slack" mode). Clamp to H.
     """
     rng = random.Random(config.traffic.seed)
-    H_ms = config.network.hypercycle_duration_ms
+    horizon_ms = config.network.hypercycle_duration_ms
 
     periods_ms = [int(p * 1000) for p in config.traffic.periods_s]
     # Filter to harmonic periods (must divide H)
-    harmonic_periods = [p for p in periods_ms if H_ms % p == 0]
+    harmonic_periods = [p for p in periods_ms if horizon_ms % p == 0]
     if not harmonic_periods:
-        raise ValueError(
-            f"No period in {periods_ms} divides H = {H_ms} ms. "
+        msg = (
+            f"No period in {periods_ms} divides H = {horizon_ms} ms. "
             "Adjust periods_s or hypercycle_duration_s in config."
         )
+        raise ValueError(
+            msg,
+        )
 
-    packets: List[Packet] = []
+    packets: list[Packet] = []
     pid = 0
 
     for dev in range(config.traffic.num_end_devices):
@@ -72,16 +69,21 @@ def generate_packets(config: SimConfig,
         if limit is not None and min_toa_int > limit * period:
             legal = [p for p in harmonic_periods if min_toa_int <= limit * p]
             if not legal:
-                raise ValueError(
+                msg = (
                     f"Payload {payload} B ({min_toa_int} ms) breaks duty cycle {limit} "
                     f"for every period in {harmonic_periods}."
                 )
+                raise ValueError(
+                    msg,
+                )
             period = min(legal)
 
-        num_instances = H_ms // period
+        num_instances = horizon_ms // period
 
         cyclic_cfg = getattr(config, "cyclic_executive", None)
-        deadline_mode = getattr(cyclic_cfg, "deadline_mode", "slack") if cyclic_cfg else "slack"
+        deadline_mode = (
+            getattr(cyclic_cfg, "deadline_mode", "slack") if cyclic_cfg else "slack"
+        )
 
         for k in range(num_instances):
             release = k * period
@@ -89,23 +91,25 @@ def generate_packets(config: SimConfig,
                 raw_deadline = release + period
             else:
                 raw_deadline = release + int(
-                    config.traffic.deadline_slack_factor * min_toa_int
+                    config.traffic.deadline_slack_factor * min_toa_int,
                 )
             # Clamp to hypercycle boundary AND ensure at least within period
-            deadline = min(raw_deadline, release + period, H_ms)
+            deadline = min(raw_deadline, release + period, horizon_ms)
             # Deadline must be > release
             if deadline <= release:
-                deadline = min(release + min_toa_int, H_ms)
+                deadline = min(release + min_toa_int, horizon_ms)
 
-            packets.append(Packet(
-                id=pid,
-                release_time=release,
-                deadline=deadline,
-                priority=priority,
-                payload_size=payload,
-                device_id=dev,
-                period=period,
-            ))
+            packets.append(
+                Packet(
+                    id=pid,
+                    release_time=release,
+                    deadline=deadline,
+                    priority=priority,
+                    payload_size=payload,
+                    device_id=dev,
+                    period=period,
+                ),
+            )
             pid += 1
 
     return packets

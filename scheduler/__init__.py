@@ -1,5 +1,4 @@
-"""
-LoRaWAN Hypercycle Scheduler package.
+"""LoRaWAN Hypercycle Scheduler package.
 
 Integrates the 2-approximation makespan minimisation with:
   - Phase 1.5: Energy-optimal downshifting (Algorithm 4)
@@ -9,13 +8,12 @@ Integrates the 2-approximation makespan minimisation with:
   - Cyclic Executive Wrapper with Carryover Buffer
 """
 
-from scheduler.lorawan_scheduler import lorawan_hypercycle_scheduler
-from scheduler.energy_optimizer import energy_optimal_downshift
 from scheduler.cyclic_hypercycle_wrapper import run_cyclic_hypercycle_scheduler
+from scheduler.energy_optimizer import energy_optimal_downshift
+from scheduler.lorawan_scheduler import lorawan_hypercycle_scheduler
 
 __all__ = [
-    "lorawan_hypercycle_scheduler",
     "energy_optimal_downshift",
+    "lorawan_hypercycle_scheduler",
     "run_cyclic_hypercycle_scheduler",
 ]
-

@@ -1,37 +1,40 @@
-"""
-Baseline Scheduling Algorithms for R||C_max Comparison
+"""Baseline Scheduling Algorithms for R||C_max Comparison.
 
 Implements four standard baseline heuristics from the scheduling literature
 for comparison against the combinatorial 2-approximation algorithm.
 
 Baselines:
-  1. Random Assignment    — each job picks a random feasible machine (no collision model)
+  1. Random Assignment    — each job picks a random feasible machine
+                            (no collision model)
   2. Greedy Least-Loaded  — assign each job to the machine that finishes it first
   3. Min-Min              — Ibarra & Kim (1977); assigns easiest job first
   4. Max-Min              — Ibarra & Kim (1977); assigns hardest job first
 
-All baselines operate on the same n×m ToA matrix P and return
+All baselines operate on the same n by m ToA matrix P and return
 (assignment, makespan) for direct comparison.
 """
 
+import bisect
 import heapq
 import random
-import bisect
 import time
-from typing import List, Tuple, Optional, Any, Callable, Dict
+from collections.abc import Callable
+from typing import Any
 
-from data_structures import Packet, Machine, ScheduleEntry, ScheduleResult, INF
+from data_structures import INF, Machine, Packet, ScheduleEntry, ScheduleResult
 from segment_tree import SegmentTree
 
 
-def _feasible_machines(P: List[List[int]], i: int, m: int, w: Optional[int] = None) -> List[int]:
+def _feasible_machines(
+    P: list[list[int]], i: int, m: int, w: int | None = None,
+) -> list[int]:
     """Return list of feasible machine indices for job i."""
     if w is None:
         return [j for j in range(m) if P[i][j] < INF]
     return [j for j in range(m) if P[i][j] <= w and P[i][j] < INF]
 
 
-def _compute_makespan(n: int, m: int, P: List[List[int]], alpha: List[int]) -> int:
+def _compute_makespan(n: int, m: int, P: list[list[int]], alpha: list[int]) -> int:
     """Compute makespan (max machine load) from assignment."""
     loads = [0] * m
     for i in range(n):
@@ -43,13 +46,14 @@ def _compute_makespan(n: int, m: int, P: List[List[int]], alpha: List[int]) -> i
 # Baseline 1: Random Assignment
 # ──────────────────────────────────────────────────────────────────────
 
+
 def random_assignment(
-    n: int, m: int,
-    P: List[List[int]],
+    n: int,
+    m: int,
+    P: list[list[int]],
     seed: int = 42,
-) -> Tuple[Optional[List[int]], int]:
-    """
-    Baseline 1: Random Assignment.
+) -> tuple[list[int] | None, int]:
+    """Baseline 1: Random Assignment.
 
     Each job is assigned uniformly at random to one of its feasible machines.
     This is the assignment an uncoordinated network would make. It measures load
@@ -62,13 +66,14 @@ def random_assignment(
     n, m : int
         Number of jobs and machines.
     P : list[list[int]]
-        n×m ToA matrix.
+        n by m ToA matrix.
     seed : int
         Random seed for reproducibility.
 
     Returns
     -------
     (alpha, makespan) or (None, 0) if infeasible.
+
     """
     rng = random.Random(seed)
     alpha = []
@@ -86,12 +91,13 @@ def random_assignment(
 # Baseline 2: Greedy Least-Loaded (List Scheduling)
 # ──────────────────────────────────────────────────────────────────────
 
+
 def greedy_least_loaded(
-    n: int, m: int,
-    P: List[List[int]],
-) -> Tuple[Optional[List[int]], int]:
-    """
-    Baseline 2: Greedy Least-Loaded (List Scheduling).
+    n: int,
+    m: int,
+    P: list[list[int]],
+) -> tuple[list[int] | None, int]:
+    """Baseline 2: Greedy Least-Loaded (List Scheduling).
 
     Processes jobs in input order. Each job goes to the feasible machine with
     the lowest load after adding it (earliest completion).
@@ -104,11 +110,12 @@ def greedy_least_loaded(
     n, m : int
         Number of jobs and machines.
     P : list[list[int]]
-        n×m ToA matrix.
+        n by m ToA matrix.
 
     Returns
     -------
     (alpha, makespan) or (None, 0) if infeasible.
+
     """
     loads = [0] * m
     alpha = []
@@ -130,13 +137,15 @@ def greedy_least_loaded(
 # Baselines 3 and 4: Min-Min / Max-Min
 # ──────────────────────────────────────────────────────────────────────
 
+
 def _best_completion_heuristic(
-    n: int, m: int,
-    P: List[List[int]],
+    n: int,
+    m: int,
+    P: list[list[int]],
     pick_largest: bool,
-) -> Tuple[Optional[List[int]], int]:
-    """
-    Repeatedly assign one unassigned job to its minimum-completion-time machine.
+) -> tuple[list[int] | None, int]:
+    """Repeatedly assign one unassigned job to its minimum-completion-time machine.
+
     Picks the job whose minimum completion time is smallest (Min-Min) or largest
     (Max-Min). Assigning to a machine only changes the jobs that target it, so
     only those are recomputed.
@@ -206,11 +215,11 @@ def _best_completion_heuristic(
 
 
 def min_min(
-    n: int, m: int,
-    P: List[List[int]],
-) -> Tuple[Optional[List[int]], int]:
-    """
-    Baseline 3: Min-Min. Assigns the job with the smallest minimum completion time.
+    n: int,
+    m: int,
+    P: list[list[int]],
+) -> tuple[list[int] | None, int]:
+    """Baseline 3: Min-Min. Assigns the job with the smallest minimum completion time.
 
     Reference: Ibarra, O.H. & Kim, C.E., Journal of the ACM 24(2), 1977, pp. 280-289;
     Braun et al., JPDC 61(6), 2001, pp. 810-837.
@@ -221,11 +230,11 @@ def min_min(
 
 
 def max_min(
-    n: int, m: int,
-    P: List[List[int]],
-) -> Tuple[Optional[List[int]], int]:
-    """
-    Baseline 4: Max-Min. Assigns the job with the largest minimum completion time.
+    n: int,
+    m: int,
+    P: list[list[int]],
+) -> tuple[list[int] | None, int]:
+    """Baseline 4: Max-Min. Assigns the job with the largest minimum completion time.
 
     Reference: Ibarra, O.H. & Kim, C.E., Journal of the ACM 24(2), 1977, pp. 280-289.
 
@@ -247,12 +256,12 @@ ALL_BASELINES = {
 
 
 def run_all_baselines(
-    n: int, m: int,
-    P: List[List[int]],
+    n: int,
+    m: int,
+    P: list[list[int]],
     seed: int = 42,
 ) -> dict:
-    """
-    Run all four baselines and return results.
+    """Run all four baselines and return results.
 
     Returns dict: name -> {"alpha": list, "makespan": int, "feasible": bool}
     """
@@ -277,21 +286,22 @@ def run_all_baselines(
 # Deadline-Constrained Real-Time Baselines (Hardware & Demod Enforced)
 # ──────────────────────────────────────────────────────────────────────
 
+
 def _earliest_free_slot_on_machine(
-    busy_intervals: List[Tuple[int, int]],
+    busy_intervals: list[tuple[int, int]],
     demod_tree: SegmentTree,
     rel: int,
     deadline: int,
     toa: int,
     H_ms: int,
     max_demod: int,
-) -> Optional[Tuple[int, int]]:
-    """
-    Finds the earliest (start, finish) slot on a machine such that:
-      - start >= rel
-      - finish = start + toa <= min(deadline, H_ms)
-      - [start, finish) does not overlap any interval in busy_intervals
-      - demod_tree occupancy < max_demod everywhere in [start, finish)
+) -> tuple[int, int] | None:
+    """Find the earliest machine slot satisfying these constraints.
+
+    - start >= rel
+    - finish = start + toa <= min(deadline, H_ms)
+    - [start, finish) does not overlap any interval in busy_intervals
+    - demod_tree occupancy < max_demod everywhere in [start, finish).
     """
     latest_finish = min(deadline, H_ms)
     if rel + toa > latest_finish:
@@ -334,39 +344,41 @@ def _earliest_free_slot_on_machine(
 
 
 def _run_deadline_baseline_scheduler(
-    packets: List[Packet],
-    machines: List[Machine],
-    P_full: Any,
+    packets: list[Packet],
+    machines: list[Machine],
+    P_full: list[list[int]],
     H_ms: int,
     max_demod: int = 8,
-    packet_sort_key: Optional[Callable[[Packet], Any]] = None,
-    machine_order_fn: Optional[Callable[[Packet], List[int]]] = None,
-    E_full: Optional[List[List[float]]] = None,
+    packet_sort_key: Callable[[Packet], Any] | None = None,
+    machine_order_fn: Callable[[Packet], list[int]] | None = None,
+    E_full: list[list[float]] | None = None,
     pick_earliest_completion: bool = True,
 ) -> ScheduleResult:
-    """
-    Core framework for physical-layer deadline-constrained heuristic baselines.
+    """Core framework for physical-layer deadline-constrained heuristic baselines.
+
     Strictly guarantees:
       - s_i >= r_i (release time)
       - f_i <= min(D_i, H_ms) (hard deadline)
       - Single packet per machine (no intra-channel collision)
-      - Omega(t) <= max_demod at all times t (gateway receiver capacity)
+      - Omega(t) <= max_demod at all times t (gateway receiver capacity).
     """
     m = len(machines)
     demod_tree = SegmentTree(H_ms)
-    busy_intervals: List[List[Tuple[int, int]]] = [[] for _ in range(m)]
+    busy_intervals: list[list[tuple[int, int]]] = [[] for _ in range(m)]
 
     if packet_sort_key:
         sorted_pkts = sorted(packets, key=packet_sort_key)
     else:
         sorted_pkts = list(packets)
 
-    entries: List[ScheduleEntry] = []
-    dropped_ids: List[int] = []
+    entries: list[ScheduleEntry] = []
+    dropped_ids: list[int] = []
 
     for p in sorted_pkts:
         target_machines = machine_order_fn(p) if machine_order_fn else list(range(m))
-        best_candidate: Optional[Tuple[int, int, int]] = None  # (finish, start, machine_idx)
+        best_candidate: tuple[int, int, int] | None = (
+            None  # (finish, start, machine_idx)
+        )
 
         for j in target_machines:
             toa = P_full[p.id][j]
@@ -389,10 +401,9 @@ def _run_deadline_baseline_scheduler(
                     # First Fit: accept first working machine
                     best_candidate = (f, s, j)
                     break
-                else:
-                    # Best Completion: evaluate all machines and pick earliest finish
-                    if best_candidate is None or f < best_candidate[0]:
-                        best_candidate = (f, s, j)
+                # Best Completion: evaluate all machines and pick earliest finish
+                if best_candidate is None or f < best_candidate[0]:
+                    best_candidate = (f, s, j)
 
         if best_candidate is not None:
             f, s, chosen_mach = best_candidate
@@ -401,17 +412,19 @@ def _run_deadline_baseline_scheduler(
             demod_tree.range_add(s, f - 1, 1)
 
             mach = machines[chosen_mach]
-            entries.append(ScheduleEntry(
-                packet_id=p.id,
-                machine_id=chosen_mach,
-                start_time=s,
-                finish_time=f,
-                deadline=p.deadline,
-                deadline_met=True,
-                sf=mach.sf,
-                channel=mach.channel,
-                release_time=p.release_time,
-            ))
+            entries.append(
+                ScheduleEntry(
+                    packet_id=p.id,
+                    machine_id=chosen_mach,
+                    start_time=s,
+                    finish_time=f,
+                    deadline=p.deadline,
+                    deadline_met=True,
+                    sf=mach.sf,
+                    channel=mach.channel,
+                    release_time=p.release_time,
+                ),
+            )
         else:
             dropped_ids.append(p.id)
 
@@ -424,7 +437,10 @@ def _run_deadline_baseline_scheduler(
         )
 
     makespan = max((e.finish_time for e in entries), default=0)
-    machine_loads = [sum(P_full[e.packet_id][e.machine_id] for e in entries if e.machine_id == j) for j in range(m)]
+    machine_loads = [
+        sum(P_full[e.packet_id][e.machine_id] for e in entries if e.machine_id == j)
+        for j in range(m)
+    ]
     machine_makespan = max(machine_loads) if machine_loads else 0
 
     return ScheduleResult(
@@ -447,14 +463,14 @@ def _run_deadline_baseline_scheduler(
 
 # 1. First-Fit with Deadlines (FF-Deadline)
 def baseline_first_fit(
-    packets: List[Packet],
-    machines: List[Machine],
-    P_full: Any,
+    packets: list[Packet],
+    machines: list[Machine],
+    P_full: list[list[int]],
     H_ms: int,
     max_demod: int = 8,
-    E_full: Optional[List[List[float]]] = None,
+    E_full: list[list[float]] | None = None,
 ) -> ScheduleResult:
-    """First-Fit: Takes packets in arrival order, assigns each to the first machine meeting deadline."""
+    """Assign packets in arrival order to the first machine meeting the deadline."""
     return _run_deadline_baseline_scheduler(
         packets=packets,
         machines=machines,
@@ -469,14 +485,14 @@ def baseline_first_fit(
 
 # 2. Earliest Deadline First (EDF-Baseline)
 def baseline_earliest_deadline_first(
-    packets: List[Packet],
-    machines: List[Machine],
-    P_full: Any,
+    packets: list[Packet],
+    machines: list[Machine],
+    P_full: list[list[int]],
     H_ms: int,
     max_demod: int = 8,
-    E_full: Optional[List[List[float]]] = None,
+    E_full: list[list[float]] | None = None,
 ) -> ScheduleResult:
-    """Earliest Deadline First: Sorts packets by deadline, assigns each to the earliest completing machine."""
+    """Process packets by deadline and select the earliest completing machine."""
     return _run_deadline_baseline_scheduler(
         packets=packets,
         machines=machines,
@@ -491,15 +507,16 @@ def baseline_earliest_deadline_first(
 
 # 3. Largest Time First (LTF / LPT with Deadlines)
 def baseline_largest_time_first(
-    packets: List[Packet],
-    machines: List[Machine],
-    P_full: Any,
+    packets: list[Packet],
+    machines: list[Machine],
+    P_full: list[list[int]],
     H_ms: int,
     max_demod: int = 8,
-    E_full: Optional[List[List[float]]] = None,
+    E_full: list[list[float]] | None = None,
 ) -> ScheduleResult:
-    """Largest Time First: Prioritizes packets with largest transmission times (longest ToA first)."""
+    """Prioritize packets with the longest transmission times."""
     m = len(machines)
+
     def rep_toa(p: Packet) -> int:
         finite = [P_full[p.id][j] for j in range(m) if P_full[p.id][j] < INF]
         return max(finite) if finite else 0
@@ -518,15 +535,16 @@ def baseline_largest_time_first(
 
 # 4. Shortest Time First (STF / SPT with Deadlines)
 def baseline_shortest_time_first(
-    packets: List[Packet],
-    machines: List[Machine],
-    P_full: Any,
+    packets: list[Packet],
+    machines: list[Machine],
+    P_full: list[list[int]],
     H_ms: int,
     max_demod: int = 8,
-    E_full: Optional[List[List[float]]] = None,
+    E_full: list[list[float]] | None = None,
 ) -> ScheduleResult:
-    """Shortest Time First: Prioritizes packets with shortest transmission times (shortest ToA first)."""
+    """Prioritize packets with the shortest transmission times."""
     m = len(machines)
+
     def min_toa(p: Packet) -> int:
         finite = [P_full[p.id][j] for j in range(m) if P_full[p.id][j] < INF]
         return min(finite) if finite else INF
@@ -545,17 +563,19 @@ def baseline_shortest_time_first(
 
 # 5. Smallest Spreading Factor First (SF-Greedy with Deadlines)
 def baseline_smallest_sf_first(
-    packets: List[Packet],
-    machines: List[Machine],
-    P_full: Any,
+    packets: list[Packet],
+    machines: list[Machine],
+    P_full: list[list[int]],
     H_ms: int,
     max_demod: int = 8,
-    E_full: Optional[List[List[float]]] = None,
+    E_full: list[list[float]] | None = None,
 ) -> ScheduleResult:
-    """Smallest SF First: Prioritizes lower Spreading Factors (SF7 -> SF12) for lower airtime and energy."""
+    """Prefer lower spreading factors for lower airtime and energy."""
     m = len(machines)
     # Order machines by spreading factor ascending (SF7 first, then SF8...)
-    sf_machine_order = sorted(range(m), key=lambda j: (machines[j].sf, machines[j].channel))
+    sf_machine_order = sorted(
+        range(m), key=lambda j: (machines[j].sf, machines[j].channel),
+    )
 
     return _run_deadline_baseline_scheduler(
         packets=packets,
@@ -564,7 +584,7 @@ def baseline_smallest_sf_first(
         H_ms=H_ms,
         max_demod=max_demod,
         packet_sort_key=lambda p: (p.deadline, p.release_time, p.id),
-        machine_order_fn=lambda p: sf_machine_order,
+        machine_order_fn=lambda _p: sf_machine_order,
         pick_earliest_completion=False,
         E_full=E_full,
     )
@@ -580,16 +600,14 @@ DEADLINE_CONSTRAINED_BASELINES = {
 
 
 def run_all_deadline_baselines(
-    packets: List[Packet],
-    machines: List[Machine],
-    P_full: Any,
+    packets: list[Packet],
+    machines: list[Machine],
+    P_full: list[list[int]],
     H_ms: int,
     max_demod: int = 8,
-    E_full: Optional[List[List[float]]] = None,
-) -> Dict[str, dict]:
-    """
-    Executes the 5 deadline-constrained baselines and returns comprehensive metrics.
-    """
+    E_full: list[list[float]] | None = None,
+) -> dict[str, dict]:
+    """Run the five deadline-constrained baselines and return their metrics."""
     results = {}
     for name, fn in DEADLINE_CONSTRAINED_BASELINES.items():
         t0 = time.time()
@@ -613,4 +631,3 @@ def run_all_deadline_baselines(
             "runtime_s": round(runtime, 4),
         }
     return results
-

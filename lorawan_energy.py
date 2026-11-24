@@ -1,11 +1,12 @@
-"""
-LoRaWAN Energy Consumption Model.
+"""LoRaWAN Energy Consumption Model.
 
 References:
   1. Semtech SX1276/77/78/79 Datasheet §4.1.1.7 (Time-on-Air).
   2. LoRaWAN 1.0.3 Specification (PHY payload structure, Class A RX timing).
-  3. Casals et al., "Modeling the Energy Performance of LoRaWAN," Sensors 17(10):2364, 2017.
-  4. Bouguera et al., "Energy Consumption Model for Sensor Nodes Based on LoRa and LoRaWAN," Sensors 18(7):2104, 2018.
+  3. Casals et al., "Modeling the Energy Performance of LoRaWAN,"
+     Sensors 17(10):2364, 2017.
+  4. Bouguera et al., "Energy Consumption Model for Sensor Nodes Based on LoRa
+     and LoRaWAN," Sensors 18(7):2104, 2018.
 
 Key Models:
   - Time-on-Air comes from lorawan_toa (PL = 13 + N_FOpts + N_app).
@@ -13,11 +14,11 @@ Key Models:
       E_cycle = V * sum(I_state * t_state)
       States: MCU active, Sensor read, Transmit (TX), Wait for RX1, RX1 window,
               Wait for RX2, RX2 window, and Deep Sleep.
+
 """
 
-import math
-from typing import List, Tuple, Dict, Optional
-from data_structures import Packet, Machine, INF
+from config_loader import SimConfig
+from data_structures import INF, Machine, Packet
 from lorawan_toa import compute_phy_payload_len, compute_toa_ms
 
 
@@ -26,15 +27,15 @@ def compute_class_a_cycle_energy(
     sf: int,
     t_cycle_s: float,
     v_supply: float = 3.3,
-    i_tx: float = 0.044,      # 44 mA transmit current
-    i_rx: float = 0.0115,     # 11.5 mA receive current
-    i_stby: float = 0.0016,   # 1.6 mA standby current
+    i_tx: float = 0.044,  # 44 mA transmit current
+    i_rx: float = 0.0115,  # 11.5 mA receive current
+    i_stby: float = 0.0016,  # 1.6 mA standby current
     i_sleep: float = 2.0e-6,  # 2 uA deep sleep current
-    i_mcu: float = 0.005,     # 5 mA MCU active current
-    t_mcu_s: float = 0.05,    # 50 ms MCU processing time
-    i_sens: float = 0.003,    # 3 mA sensor active current
-    t_sens_s: float = 0.1,    # 100 ms sensor acquisition time
-    t_rx_s: float = 0.03,     # 30 ms RX window (preamble detection)
+    i_mcu: float = 0.005,  # 5 mA MCU active current
+    t_mcu_s: float = 0.05,  # 50 ms MCU processing time
+    i_sens: float = 0.003,  # 3 mA sensor active current
+    t_sens_s: float = 0.1,  # 100 ms sensor acquisition time
+    t_rx_s: float = 0.03,  # 30 ms RX window (preamble detection)
     fopts_bytes: int = 0,
     bw_hz: float = 125000.0,
     coding_rate: int = 1,
@@ -42,20 +43,11 @@ def compute_class_a_cycle_energy(
     crc_enabled: bool = True,
     explicit_header: bool = True,
     ldr_mode: str = "auto",
-) -> Tuple[float, float, float, float]:
-    """
-    Compute Class A operational cycle energy, transmit energy, average current, and battery life.
+) -> tuple[float, float, float, float]:
+    """Compute Class A transmit time, transmit energy, cycle energy and mean current.
 
-    Parameters
-    ----------
-    app_payload_bytes : int
-        Sensor data payload size in bytes.
-    sf : int
-        Spreading factor (7..12).
-    t_cycle_s : float
-        End-device transmission period / cycle time in seconds.
-    v_supply : float
-        Supply voltage (typically 3.3 V).
+    Currents are in amperes, durations in seconds, voltage in volts, and
+    bandwidth in hertz. PHY options have the same meaning as in compute_toa_ms.
 
     Returns
     -------
@@ -64,12 +56,22 @@ def compute_class_a_cycle_energy(
         e_tx_j: Transmit energy in Joules
         e_cycle_j: Total cycle energy in Joules
         i_avg_a: Average current draw in Amperes
+
     """
     pl_phy = compute_phy_payload_len(app_payload_bytes, fopts_bytes)
-    t_tx = compute_toa_ms(
-        pl_phy, sf, bw_hz, coding_rate, preamble_symbols,
-        crc_enabled, explicit_header, ldr_mode,
-    ) / 1000.0
+    t_tx = (
+        compute_toa_ms(
+            pl_phy,
+            sf,
+            bw_hz,
+            coding_rate,
+            preamble_symbols,
+            crc_enabled,
+            explicit_header,
+            ldr_mode,
+        )
+        / 1000.0
+    )
 
     # Class A timeline states:
     # 1. MCU wake & processing
@@ -115,9 +117,9 @@ def estimate_battery_life_years(
     battery_capacity_mah: float = 2400.0,
     derating_factor: float = 0.85,
 ) -> float:
-    """
-    Estimate device battery lifetime in years.
-      Life (hours) = (C_nominal * k_derate) / I_avg
+    """Estimate device battery lifetime in years.
+
+    Life (hours) = (C_nominal * k_derate) / I_avg.
     """
     if i_avg_a <= 0:
         return float("inf")
@@ -127,20 +129,21 @@ def estimate_battery_life_years(
 
 
 def compute_energy_matrix(
-    packets: List[Packet],
-    machines: List[Machine],
-    config,
-    P: List[List[int]],
-) -> List[List[float]]:
-    """
-    Build the n × m energy matrix E, where E[i][j] is the transmission
+    packets: list[Packet],
+    machines: list[Machine],
+    config: SimConfig,
+    P: list[list[int]],
+) -> list[list[float]]:
+    """Build the packet-by-machine energy matrix.
+
+    E[i][j] is the transmission
     cycle energy in millijoules (mJ) consumed by packet i if transmitted on machine j.
 
     If packet i cannot be transmitted on machine j (P[i][j] == INF), E[i][j] = INF.
     """
     n = len(packets)
     m = len(machines)
-    E = [[float(INF)] * m for _ in range(n)]
+    energies = [[float(INF)] * m for _ in range(n)]
 
     # Fetch configuration parameters or fall back to standard defaults
     energy_cfg = getattr(config, "energy", None)
@@ -161,7 +164,7 @@ def compute_energy_matrix(
     preamble_symbols = phy.preamble_symbols
 
     # Cache energy per (payload_size, sf, period_s)
-    cache: Dict[Tuple[int, int, float], float] = {}
+    cache: dict[tuple[int, int, float], float] = {}
 
     for i, pkt in enumerate(packets):
         period_s = max(1.0, pkt.period / 1000.0)
@@ -195,7 +198,6 @@ def compute_energy_matrix(
                 )
                 cache[key] = e_cycle_j * 1000.0  # Convert to millijoules (mJ)
 
-            E[i][j] = cache[key]
+            energies[i][j] = cache[key]
 
-    return E
-
+    return energies

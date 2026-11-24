@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""
-Large-Scale Simulation Runner for LoRaWAN R||C_max Scheduling
+"""Large-Scale Simulation Runner for LoRaWAN R||C_max Scheduling
 
 Simulates all 5 scheduling algorithms across problem sizes n in [100, 10000].
 For each n, runs 10 independent trials with varied random seeds, computing
@@ -11,29 +10,29 @@ Outputs:
   - Generation of publication-quality comparative scaling plots
 """
 
+import argparse
+import json
+import math
+import multiprocessing as mp
 import os
+import random
 import sys
 import time
-import math
-import json
-import random
-import argparse
-import multiprocessing as mp
-from typing import Dict, List, Any, Tuple, Optional
+from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from data_structures import INF
-from lorawan_toa import compute_toa_ms, compute_cost_matrix, compute_phy_payload_len
 from approximation.binary_search import find_2approx_assignment
 from approximation.graph_utils import compute_loads
-from validator.bruteforce_comparator import theoretical_lower_bound
 from baselines import (
-    random_assignment,
     greedy_least_loaded,
-    min_min,
     max_min,
+    min_min,
+    random_assignment,
 )
+from data_structures import INF
+from lorawan_toa import compute_cost_matrix, compute_phy_payload_len, compute_toa_ms
+from validator.bruteforce_comparator import theoretical_lower_bound
 
 # LoRa airtime parameters. This stress model ignores duty cycle and regional
 # payload limits (200 B is illegal at SF12 in EU868), so it is not EU868 compliant.
@@ -54,9 +53,8 @@ MACHINES = [(ch, sf) for ch in CHANNELS for sf in SPREADING_FACTORS]
 NUM_MACHINES = len(MACHINES)
 
 
-def generate_instance(n: int, seed: int) -> List[List[int]]:
-    """
-    Generate an n x m LoRaWAN ToA matrix P with realistic heterogeneous devices.
+def generate_instance(n: int, seed: int) -> list[list[int]]:
+    """Generate an n x m LoRaWAN ToA matrix P with realistic heterogeneous devices.
 
     Each device has:
       - Random application payload size from [20, 50, 100, 200] bytes
@@ -76,10 +74,8 @@ def generate_instance(n: int, seed: int) -> List[List[int]]:
     return P
 
 
-def evaluate_trial(args: Tuple[int, int, int]) -> Dict[str, Any]:
-    """
-    Execute 1 simulation trial for a given n and seed across all 5 algorithms.
-    """
+def evaluate_trial(args: tuple[int, int, int]) -> dict[str, Any]:
+    """Execute 1 simulation trial for a given n and seed across all 5 algorithms."""
     n, seed, run_idx = args
     m = NUM_MACHINES
     P = generate_instance(n, seed)
@@ -90,7 +86,7 @@ def evaluate_trial(args: Tuple[int, int, int]) -> Dict[str, Any]:
         "n": n,
         "run_idx": run_idx,
         "seed": seed,
-        "algorithms": {}
+        "algorithms": {},
     }
 
     # 1. 2-Approximation (Gairing-Monien-Woclaw)
@@ -156,14 +152,13 @@ def evaluate_trial(args: Tuple[int, int, int]) -> Dict[str, Any]:
 
 
 def run_simulations(
-    n_values: List[int],
+    n_values: list[int],
     num_runs: int = 10,
     num_workers: int = 8,
     base_seed: int = 2026,
-    out_file: Optional[str] = "output/large_scale_simulation.json",
-) -> Dict[str, Any]:
-    """
-    Run the complete simulation suite across all n values with multiprocessing,
+    out_file: str | None = "output/large_scale_simulation.json",
+) -> dict[str, Any]:
+    """Run the complete simulation suite across all n values with multiprocessing,
     checkpointing results incrementally to out_file after each n.
     """
     print("=" * 76)
@@ -181,17 +176,17 @@ def run_simulations(
         "Random Assignment",
     ]
 
-    aggregated_data: Dict[str, Any] = {
+    aggregated_data: dict[str, Any] = {
         "n_values": n_values,
         "num_runs": num_runs,
         "num_machines": NUM_MACHINES,
-        "results": {}
+        "results": {},
     }
 
     # Load existing checkpoint if available
     if out_file and os.path.exists(out_file):
         try:
-            with open(out_file, "r") as f:
+            with open(out_file) as f:
                 existing = json.load(f)
                 if "results" in existing and existing.get("num_runs") == num_runs:
                     aggregated_data["results"] = existing["results"]
@@ -224,7 +219,7 @@ def run_simulations(
         n_summary = {
             "w_star_mean": float(sum(r["w_star"] for r in run_outputs) / num_runs),
             "lower_bound_mean": float(sum(r["lower_bound"] for r in run_outputs) / num_runs),
-            "algorithms": {}
+            "algorithms": {},
         }
 
         for algo in algo_names:
@@ -232,7 +227,7 @@ def run_simulations(
             ratios = [r["algorithms"][algo]["ratio"] for r in run_outputs if r["algorithms"][algo]["ratio"] is not None]
             times = [r["algorithms"][algo]["time"] for r in run_outputs]
 
-            def calc_stats(vals: List[float]) -> Dict[str, float]:
+            def calc_stats(vals: list[float]) -> dict[str, float]:
                 if not vals:
                     return {"mean": 0.0, "std": 0.0, "min": 0.0, "max": 0.0}
                 m_val = sum(vals) / len(vals)
@@ -283,7 +278,7 @@ def main():
     # Dense evaluation grid spanning 100 to 10,000
     n_values = [
         100, 250, 500, 750, 1000, 1500, 2000, 2500,
-        3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000
+        3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
     ]
 
     total_start = time.time()

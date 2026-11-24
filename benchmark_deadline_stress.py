@@ -187,7 +187,7 @@ def main():
         devices = (100, 500, 1000, 2000, 5000)
     tasks = [(s, seed, opts.budget, frame, count) for count in devices
              for seed in SEEDS for s in scenarios for frame in frames]
-    cols = "scenario seed algorithm offered critical_offered eligible status cpu_s wall_s scheduled critical priority_sum energy_mj mj_per_scheduled max_machine_load_ms".split()
+    cols = ["scenario", "seed", "algorithm", "offered", "critical_offered", "eligible", "status", "cpu_s", "wall_s", "scheduled", "critical", "priority_sum", "energy_mj", "mj_per_scheduled", "max_machine_load_ms"]
     if opts.suite == "scaling":
         cols.append("last_finish_ms")
     if opts.suite in ("frames", "extended"):

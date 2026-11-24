@@ -1,7 +1,6 @@
-"""
-Unsplittable-Truemper  (Algorithm 2 / Figure 2)
+"""Unsplittable-Truemper  (Algorithm 2 / Figure 2).
 
-Outer loop of the Gairing–Monien–Woclaw (2007) 2-approximation framework.
+Outer loop of the Gairing-Monien-Woclaw (2007) 2-approximation framework.
 Maintains node potentials π and iteratively computes shortest-path admissible
 graphs for the inner Unsplittable-Blocking-Flow procedure.
 
@@ -10,29 +9,28 @@ Published algorithm with incremental edge lists: O(m² · A · log m)
 
 import math
 from collections import deque
-from typing import List, Optional, Set, Dict
 
-from data_structures import INF
+from approximation.blocking_flow import unsplittable_blocking_flow
 from approximation.graph_utils import (
+    build_admissible_graph,
     compute_loads,
     dijkstra_to_sinks,
-    build_admissible_graph,
 )
-from approximation.blocking_flow import unsplittable_blocking_flow
+from data_structures import INF, REDUCED_COST_TOLERANCE
 from validator.invariant_checker import check_reduced_cost_optimality
 
 
 def unsplittable_truemper(
-    n: int, m: int,
-    P: List[List[int]],
-    C: List[List[int]],
+    n: int,
+    m: int,
+    P: list[list[int]],
+    C: list[list[int]],
     w: int,
     b: float,
-    alpha: Optional[List[int]] = None,
+    alpha: list[int] | None = None,
     check_invariants: bool = False,
-) -> Optional[List[int]]:
-    """
-    Algorithm 2: Unsplittable-Truemper.
+) -> list[int] | None:
+    """Algorithm 2: Unsplittable-Truemper.
 
     Iteratively improves an assignment by pushing jobs from overloaded machines
     (M⁺) to underloaded machines (M⁻) along shortest augmenting paths.
@@ -42,9 +40,9 @@ def unsplittable_truemper(
     n, m : int
         Number of jobs and machines.
     P : List[List[int]]
-        n×m ToA matrix (INF for infeasible).
+        n by m ToA matrix (INF for infeasible).
     C : List[List[int]]
-        n×m cost matrix C[i][j] = floor(log_b(P[i][j])).
+        n by m cost matrix C[i][j] = floor(log_b(P[i][j])).
     w : int
         Candidate makespan bound.
     b : float
@@ -60,13 +58,15 @@ def unsplittable_truemper(
     alpha : List[int] or None
         Updated assignment with all loads ≤ 2w if successful.
         None if OPT > w (lower-bound certificate).
+
     """
     if n == 0:
         return []
 
     potential_cap = math.log(m) / math.log(b)
 
-    # Initial assignment: each job to machine with minimum ToA among those with P[i][j] <= w
+    # Initial assignment: each job to machine with minimum ToA among those
+    # with P[i][j] <= w
     if alpha is None:
         alpha = []
         for i in range(n):
@@ -81,14 +81,15 @@ def unsplittable_truemper(
             not 0 <= j < m or P[i][j] != min(P[i]) or P[i][j] >= INF or P[i][j] > w
             for i, j in enumerate(alpha)
         ):
-            raise ValueError("Initial assignment must use a fastest feasible machine for each job")
+            msg = "Initial assignment must use a fastest feasible machine for each job"
+            raise ValueError(msg)
 
     loads = compute_loads(n, m, P, alpha)
 
     # Initial potentials:
     # Machine potentials start at 0.
     # Job potentials set to C[i][alpha[i]] so that initial reduced costs
-    # on backward edges are -C + 0 + C = 0, and on forward edges C[i][j] - C[i][alpha[i]] >= 0.
+    # on backward edges are -C + 0 + C = 0, and on forward edges nonnegative.
     pi_mach = [0.0] * m
     pi_job = [float(C[i][alpha[i]]) for i in range(n)]
 
@@ -106,7 +107,15 @@ def unsplittable_truemper(
 
         # 3. Dijkstra: shortest distances to sinks M⁻
         d_job, d_mach = dijkstra_to_sinks(
-            n, m, P, C, w, alpha, pi_job, pi_mach, m_minus,
+            n,
+            m,
+            P,
+            C,
+            w,
+            alpha,
+            pi_job,
+            pi_mach,
+            m_minus,
         )
 
         reachable_m_plus = [j for j in m_plus if d_mach[j] < float("inf")]
@@ -126,16 +135,27 @@ def unsplittable_truemper(
 
         # 5. Build admissible graph (edges with zero reduced costs)
         admissible_adj = build_admissible_graph(
-            n, m, P, C, w, alpha, pi_job, pi_mach,
+            n,
+            m,
+            P,
+            C,
+            w,
+            alpha,
+            pi_job,
+            pi_mach,
         )
 
         # 6. M⁺_min: machines in M⁺ with minimum potential (closest to M⁻)
         min_pi = min(pi_mach[j] for j in reachable_m_plus)
-        m_plus_min = [j for j in reachable_m_plus if abs(pi_mach[j] - min_pi) < 1e-9]
+        m_plus_min = [
+            j
+            for j in reachable_m_plus
+            if abs(pi_mach[j] - min_pi) < REDUCED_COST_TOLERANCE
+        ]
 
         # Restrict admissible graph to nodes reachable from M⁺_min
         distances = d_job + d_mach
-        reachable: Set[int] = set()
+        reachable: set[int] = set()
         q = deque([n + j for j in m_plus_min])
         for node in q:
             reachable.add(node)
@@ -146,7 +166,7 @@ def unsplittable_truemper(
                     reachable.add(v)
                     q.append(v)
 
-        filtered_adj: Dict[int, List[int]] = {
+        filtered_adj: dict[int, list[int]] = {
             u: [v for v in admissible_adj.get(u, []) if v in reachable]
             for u in reachable
         }
@@ -156,7 +176,14 @@ def unsplittable_truemper(
 
         # 7. Run inner loop: blocking flow
         alpha, phases = unsplittable_blocking_flow(
-            n, m, alpha, loads, filtered_adj, P, w,
+            n,
+            m,
+            alpha,
+            loads,
+            filtered_adj,
+            P,
+            w,
         )
         if phases == 0:
-            raise RuntimeError("Shortest-path graph did not contain an augmenting path")
+            msg = "Shortest-path graph did not contain an augmenting path"
+            raise RuntimeError(msg)

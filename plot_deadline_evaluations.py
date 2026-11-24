@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""
-Comprehensive Evaluation & Graph Generation for Deadline-Constrained Scheduling
-and APR-Bound Short-Circuiting.
+"""Evaluate deadline-constrained scheduling and APR-bound short-circuiting.
 
 Generates 6 publication-quality figures:
   1. output/deadline_baselines_pdr_comparison.png
@@ -12,46 +10,45 @@ Generates 6 publication-quality figures:
   6. output/comprehensive_evaluation_dashboard.png
 """
 
-import os
-import sys
 import copy
-import time
 import json
-import numpy as np
+import time
+from pathlib import Path
+from typing import TypedDict
+
 import matplotlib.pyplot as plt
-import matplotlib.ticker as ticker
+import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from config_loader import load_config
-from packet_generator import create_machines, generate_packets
-from lorawan_toa import compute_toa_matrix
+from baselines import run_all_deadline_baselines
+from config_loader import SimConfig, load_config
 from lorawan_energy import compute_energy_matrix
+from lorawan_toa import compute_toa_matrix
+from packet_generator import create_machines, generate_packets
 from scheduler.cyclic_hypercycle_wrapper import run_cyclic_hypercycle_scheduler
-from baselines import run_all_deadline_baselines, DEADLINE_CONSTRAINED_BASELINES
-from data_structures import INF
 
 # Set publication style
-plt.rcParams.update({
-    "font.family": "serif",
-    "font.size": 11,
-    "axes.titlesize": 13,
-    "axes.labelsize": 12,
-    "xtick.labelsize": 10,
-    "ytick.labelsize": 10,
-    "legend.fontsize": 9,
-    "figure.titlesize": 14,
-    "figure.dpi": 300,
-    "savefig.dpi": 300,
-    "savefig.bbox": "tight",
-})
+plt.rcParams.update(
+    {
+        "font.family": "serif",
+        "font.size": 11,
+        "axes.titlesize": 13,
+        "axes.labelsize": 12,
+        "xtick.labelsize": 10,
+        "ytick.labelsize": 10,
+        "legend.fontsize": 9,
+        "figure.titlesize": 14,
+        "figure.dpi": 300,
+        "savefig.dpi": 300,
+        "savefig.bbox": "tight",
+    },
+)
 
 ALGO_COLORS = {
-    "Ours (Cyclic APR-Packing)": "#1f77b4",     # Bold Blue
-    "First-Fit (FF-Deadline)": "#2ca02c",       # Forest Green
-    "Earliest Deadline First (EDF)": "#ff7f0e", # Bright Orange
-    "Largest Time First (LTF / LPT)": "#d62728",# Crimson Red
-    "Shortest Time First (STF / SPT)": "#9467bd",# Royal Purple
+    "Ours (Cyclic APR-Packing)": "#1f77b4",  # Bold Blue
+    "First-Fit (FF-Deadline)": "#2ca02c",  # Forest Green
+    "Earliest Deadline First (EDF)": "#ff7f0e",  # Bright Orange
+    "Largest Time First (LTF / LPT)": "#d62728",  # Crimson Red
+    "Shortest Time First (STF / SPT)": "#9467bd",  # Royal Purple
     "Smallest SF First (SF-Greedy)": "#17becf",  # Teal Cyan
 }
 
@@ -65,27 +62,40 @@ ALGO_MARKERS = {
 }
 
 
-def run_experiments(device_counts, base_config):
+class ModeResults(TypedDict):
+    """Measurements for a single deadline mode."""
+
+    devices: list[int]
+    packet_counts: list[int]
+    data: dict[str, dict[str, list[float]]]
+    apr_stats: dict[str, list[int]]
+
+
+def run_experiments(
+    device_counts: list[int], base_config: SimConfig,
+) -> dict[str, ModeResults]:
     """Run full evaluation suite across device counts."""
-    results = {
-        "period_mode": {},
-        "stress_mode": {},
-    }
+    results: dict[str, ModeResults] = {}
 
     machines = create_machines(base_config)
-    H_ms = base_config.network.hypercycle_duration_ms
+    hypercycle_ms = base_config.network.hypercycle_duration_ms
     max_demod = base_config.gateway.max_concurrent_demodulations
 
-    print(f"\n{'='*72}")
-    print(f"  RUNNING SYSTEMATIC EVALUATION ACROSS TRAFFIC LOADS")
-    print(f"{'='*72}\n")
+    print(f"\n{'=' * 72}")
+    print("  RUNNING SYSTEMATIC EVALUATION ACROSS TRAFFIC LOADS")
+    print(f"{'=' * 72}\n")
 
     for mode in ["period_mode", "stress_mode"]:
         print(f"--> Evaluating mode: {mode}...")
-        results[mode]["devices"] = device_counts
-        results[mode]["packet_counts"] = []
-        results[mode]["data"] = {algo: {"pdr": [], "energy": [], "time": [], "makespan": []} for algo in ALGO_COLORS}
-        results[mode]["apr_stats"] = {"certified": [], "simulated": [], "total": []}
+        results[mode] = {
+            "devices": device_counts,
+            "packet_counts": [],
+            "data": {
+                algo: {"pdr": [], "energy": [], "time": [], "makespan": []}
+                for algo in ALGO_COLORS
+            },
+            "apr_stats": {"certified": [], "simulated": [], "total": []},
+        }
 
         for devs in device_counts:
             cfg = copy.deepcopy(base_config)
@@ -100,12 +110,14 @@ def run_experiments(device_counts, base_config):
             n = len(pkts)
             results[mode]["packet_counts"].append(n)
 
-            P = compute_toa_matrix(pkts, machines, cfg)
-            E = compute_energy_matrix(pkts, machines, cfg, P)
+            airtimes = compute_toa_matrix(pkts, machines, cfg)
+            energies = compute_energy_matrix(pkts, machines, cfg, airtimes)
 
             # 1. Our APR-Packing Cyclic Scheduler
             t0 = time.time()
-            cyc_res = run_cyclic_hypercycle_scheduler(pkts, machines, P, cfg, E_full=E)
+            cyc_res = run_cyclic_hypercycle_scheduler(
+                pkts, machines, airtimes, cfg, E_full=energies,
+            )
             cyc_time = time.time() - t0
 
             cyc_pdr = 100.0 * len(cyc_res.entries) / max(1, n)
@@ -115,32 +127,40 @@ def run_experiments(device_counts, base_config):
             runs = sum(c.get("packing_runs", 0) for c in cyc_res.cycle_results)
 
             results[mode]["data"]["Ours (Cyclic APR-Packing)"]["pdr"].append(cyc_pdr)
-            results[mode]["data"]["Ours (Cyclic APR-Packing)"]["energy"].append(cyc_energy)
+            results[mode]["data"]["Ours (Cyclic APR-Packing)"]["energy"].append(
+                cyc_energy,
+            )
             results[mode]["data"]["Ours (Cyclic APR-Packing)"]["time"].append(cyc_time)
-            results[mode]["data"]["Ours (Cyclic APR-Packing)"]["makespan"].append(cyc_ms)
+            results[mode]["data"]["Ours (Cyclic APR-Packing)"]["makespan"].append(
+                cyc_ms,
+            )
             results[mode]["apr_stats"]["certified"].append(skips)
             results[mode]["apr_stats"]["simulated"].append(runs)
             results[mode]["apr_stats"]["total"].append(skips + runs)
 
             # 2. 6 Deadline Baselines
-            baseline_res = run_all_deadline_baselines(pkts, machines, P, H_ms, max_demod, E)
+            baseline_res = run_all_deadline_baselines(
+                pkts, machines, airtimes, hypercycle_ms, max_demod, energies,
+            )
             for b_name, b_val in baseline_res.items():
                 results[mode]["data"][b_name]["pdr"].append(b_val["pdr_pct"])
                 results[mode]["data"][b_name]["energy"].append(b_val["energy_mj"])
                 results[mode]["data"][b_name]["time"].append(b_val["runtime_s"])
                 results[mode]["data"][b_name]["makespan"].append(b_val["makespan_ms"])
 
-            print(f"  Devs={devs:3d} (n={n:3d}) | Cyclic PDR={cyc_pdr:5.1f}%, Time={cyc_time:.3f}s | APR certified={skips}, runs={runs}")
+            print(
+                f"  Devs={devs:3d} (n={n:3d}) | Cyclic PDR={cyc_pdr:5.1f}%, Time={cyc_time:.3f}s | APR certified={skips}, runs={runs}",
+            )
 
     return results
 
 
-def plot_graphs(results, base_config):
+def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None:
     """Render all 6 graphs and save to output/."""
-    os.makedirs("output", exist_ok=True)
+    Path("output").mkdir(exist_ok=True)
     devs = results["stress_mode"]["devices"]
     packet_counts = results["stress_mode"]["packet_counts"]
-    H_ms = base_config.network.hypercycle_duration_ms
+    hypercycle_ms = base_config.network.hypercycle_duration_ms
     max_demod = base_config.gateway.max_concurrent_demodulations
 
     # ──────────────────────────────────────────────────────────────────
@@ -149,7 +169,8 @@ def plot_graphs(results, base_config):
     fig, ax = plt.subplots(figsize=(8.5, 5))
     for algo, vals in results["stress_mode"]["data"].items():
         ax.plot(
-            devs, vals["pdr"],
+            devs,
+            vals["pdr"],
             label=algo,
             color=ALGO_COLORS[algo],
             marker=ALGO_MARKERS[algo],
@@ -158,10 +179,14 @@ def plot_graphs(results, base_config):
         )
     ax.set_xlabel("Number of End-Devices (Traffic Load)")
     ax.set_ylabel("Packet Delivery Ratio (PDR %)")
-    ax.set_title("Figure 1: Schedulability & PDR Under Deadline Constraint (Slack Mode)")
+    ax.set_title(
+        "Figure 1: Schedulability & PDR Under Deadline Constraint (Slack Mode)",
+    )
     ax.set_xticks(devs)
-    ax.set_xticklabels([f"{d}\n(n={p})" for d, p in zip(devs, packet_counts)])
-    ax.grid(True, linestyle="--", alpha=0.6)
+    ax.set_xticklabels(
+        [f"{d}\n(n={p})" for d, p in zip(devs, packet_counts, strict=False)],
+    )
+    ax.grid(visible=True, linestyle="--", alpha=0.6)
     ax.legend(frameon=True, facecolor="white", framealpha=0.9, loc="upper right")
     plt.savefig("output/deadline_baselines_pdr_comparison.png")
     plt.close()
@@ -173,7 +198,8 @@ def plot_graphs(results, base_config):
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
     for algo, vals in results["period_mode"]["data"].items():
         ax1.plot(
-            devs, vals["energy"],
+            devs,
+            vals["energy"],
             label=algo,
             color=ALGO_COLORS[algo],
             marker=ALGO_MARKERS[algo],
@@ -184,12 +210,13 @@ def plot_graphs(results, base_config):
     ax1.set_ylabel("Total Fleet Radio Energy (mJ)")
     ax1.set_title("(a) Normal Periodic Traffic (Period Mode)")
     ax1.set_xticks(devs)
-    ax1.grid(True, linestyle="--", alpha=0.6)
+    ax1.grid(visible=True, linestyle="--", alpha=0.6)
     ax1.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=8)
 
     for algo, vals in results["stress_mode"]["data"].items():
         ax2.plot(
-            devs, vals["energy"],
+            devs,
+            vals["energy"],
             label=algo,
             color=ALGO_COLORS[algo],
             marker=ALGO_MARKERS[algo],
@@ -200,10 +227,14 @@ def plot_graphs(results, base_config):
     ax2.set_ylabel("Total Fleet Radio Energy (mJ)")
     ax2.set_title("(b) Congested Traffic with Deadlines (Stress Mode)")
     ax2.set_xticks(devs)
-    ax2.grid(True, linestyle="--", alpha=0.6)
+    ax2.grid(visible=True, linestyle="--", alpha=0.6)
     ax2.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=8)
 
-    plt.suptitle("Figure 2: Fleet Radio Energy Consumption (Casals et al. 2017)", fontsize=13, y=1.02)
+    plt.suptitle(
+        "Figure 2: Fleet Radio Energy Consumption (Casals et al. 2017)",
+        fontsize=13,
+        y=1.02,
+    )
     plt.tight_layout()
     plt.savefig("output/deadline_baselines_energy_comparison.png", bbox_inches="tight")
     plt.close()
@@ -215,7 +246,8 @@ def plot_graphs(results, base_config):
     fig, ax = plt.subplots(figsize=(8.5, 5))
     for algo, vals in results["period_mode"]["data"].items():
         ax.plot(
-            devs, vals["time"],
+            devs,
+            vals["time"],
             label=algo,
             color=ALGO_COLORS[algo],
             marker=ALGO_MARKERS[algo],
@@ -227,7 +259,7 @@ def plot_graphs(results, base_config):
     ax.set_ylabel("Execution Time (seconds, log scale)")
     ax.set_title("Figure 3: Algorithm Execution Runtime & Scheduling Latency")
     ax.set_xticks(devs)
-    ax.grid(True, linestyle="--", alpha=0.6, which="both")
+    ax.grid(visible=True, linestyle="--", alpha=0.6, which="both")
     ax.legend(frameon=True, facecolor="white", framealpha=0.9, loc="upper left")
     plt.savefig("output/deadline_baselines_runtime_scaling.png")
     plt.close()
@@ -248,19 +280,51 @@ def plot_graphs(results, base_config):
     pct_cert_p = 100.0 * cert_p / np.maximum(1, tot_p)
     pct_sim_p = 100.0 * sim_p / np.maximum(1, tot_p)
 
-    ax1.bar(x, pct_cert_p, width, label="Constructive admission", color="#2ca02c", edgecolor="black")
-    ax1.bar(x, pct_sim_p, width, bottom=pct_cert_p, label="Required Packing Simulation", color="#ff7f0e", edgecolor="black")
+    ax1.bar(
+        x,
+        pct_cert_p,
+        width,
+        label="Constructive admission",
+        color="#2ca02c",
+        edgecolor="black",
+    )
+    ax1.bar(
+        x,
+        pct_sim_p,
+        width,
+        bottom=pct_cert_p,
+        label="Required Packing Simulation",
+        color="#ff7f0e",
+        edgecolor="black",
+    )
     ax1.set_xlabel("Number of End-Devices")
     ax1.set_ylabel("Percentage of Admission Attempts (%)")
     ax1.set_title("(a) Normal Periodic Traffic (Period Mode)")
     ax1.set_xticks(x)
-    ax1.set_xticklabels([f"{d} Devs\n(n={p})" for d, p in zip(devs, results["period_mode"]["packet_counts"])], fontsize=9)
+    ax1.set_xticklabels(
+        [
+            f"{d} Devs\n(n={p})"
+            for d, p in zip(devs, results["period_mode"]["packet_counts"], strict=False)
+        ],
+        fontsize=9,
+    )
     ax1.set_ylim(0, 115)
     ax1.grid(axis="y", linestyle="--", alpha=0.6)
-    ax1.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=8, loc="lower right")
+    ax1.legend(
+        frameon=True, facecolor="white", framealpha=0.9, fontsize=8, loc="lower right",
+    )
 
     for i in range(len(x)):
-        ax1.text(x[i], pct_cert_p[i] / 2, f"{pct_cert_p[i]:.0f}%\n({cert_p[i]}/{tot_p[i]})", ha="center", va="center", color="white", fontweight="bold", fontsize=8)
+        ax1.text(
+            x[i],
+            pct_cert_p[i] / 2,
+            f"{pct_cert_p[i]:.0f}%\n({cert_p[i]}/{tot_p[i]})",
+            ha="center",
+            va="center",
+            color="white",
+            fontweight="bold",
+            fontsize=8,
+        )
 
     # (b) Stress Mode (Congested traffic with tight deadlines)
     apr_data_s = results["stress_mode"]["apr_stats"]
@@ -270,22 +334,64 @@ def plot_graphs(results, base_config):
     pct_cert_s = 100.0 * cert_s / np.maximum(1, tot_s)
     pct_sim_s = 100.0 * sim_s / np.maximum(1, tot_s)
 
-    ax2.bar(x, pct_cert_s, width, label="Constructive admission", color="#2ca02c", edgecolor="black")
-    ax2.bar(x, pct_sim_s, width, bottom=pct_cert_s, label="Required Packing Simulation", color="#ff7f0e", edgecolor="black")
+    ax2.bar(
+        x,
+        pct_cert_s,
+        width,
+        label="Constructive admission",
+        color="#2ca02c",
+        edgecolor="black",
+    )
+    ax2.bar(
+        x,
+        pct_sim_s,
+        width,
+        bottom=pct_cert_s,
+        label="Required Packing Simulation",
+        color="#ff7f0e",
+        edgecolor="black",
+    )
     ax2.set_xlabel("Number of End-Devices")
     ax2.set_ylabel("Percentage of Admission Attempts (%)")
     ax2.set_title("(b) Congested Traffic with Deadlines (Stress Mode)")
     ax2.set_xticks(x)
-    ax2.set_xticklabels([f"{d} Devs\n(n={p})" for d, p in zip(devs, results["stress_mode"]["packet_counts"])], fontsize=9)
+    ax2.set_xticklabels(
+        [
+            f"{d} Devs\n(n={p})"
+            for d, p in zip(devs, results["stress_mode"]["packet_counts"], strict=False)
+        ],
+        fontsize=9,
+    )
     ax2.set_ylim(0, 115)
     ax2.grid(axis="y", linestyle="--", alpha=0.6)
-    ax2.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=8, loc="lower right")
+    ax2.legend(
+        frameon=True, facecolor="white", framealpha=0.9, fontsize=8, loc="lower right",
+    )
 
+    min_label_pct = 15
     for i in range(len(x)):
-        if pct_cert_s[i] > 15:
-            ax2.text(x[i], pct_cert_s[i] / 2, f"{pct_cert_s[i]:.0f}%\n({cert_s[i]})", ha="center", va="center", color="white", fontweight="bold", fontsize=8)
-        if pct_sim_s[i] > 15:
-            ax2.text(x[i], pct_cert_s[i] + pct_sim_s[i] / 2, f"{pct_sim_s[i]:.0f}%\n({sim_s[i]})", ha="center", va="center", color="white", fontweight="bold", fontsize=8)
+        if pct_cert_s[i] > min_label_pct:
+            ax2.text(
+                x[i],
+                pct_cert_s[i] / 2,
+                f"{pct_cert_s[i]:.0f}%\n({cert_s[i]})",
+                ha="center",
+                va="center",
+                color="white",
+                fontweight="bold",
+                fontsize=8,
+            )
+        if pct_sim_s[i] > min_label_pct:
+            ax2.text(
+                x[i],
+                pct_cert_s[i] + pct_sim_s[i] / 2,
+                f"{pct_sim_s[i]:.0f}%\n({sim_s[i]})",
+                ha="center",
+                va="center",
+                color="white",
+                fontweight="bold",
+                fontsize=8,
+            )
 
     plt.suptitle("Frame Admission by Method", fontsize=13, y=1.02)
     plt.tight_layout()
@@ -304,9 +410,11 @@ def plot_graphs(results, base_config):
     cfg_cycle.traffic.deadline_slack_factor = 2.0
     machines = create_machines(cfg_cycle)
     pkts = generate_packets(cfg_cycle, machines)
-    P = compute_toa_matrix(pkts, machines, cfg_cycle)
-    energy = compute_energy_matrix(pkts, machines, cfg_cycle, P)
-    cyc_res = run_cyclic_hypercycle_scheduler(pkts, machines, P, cfg_cycle, E_full=energy)
+    airtimes = compute_toa_matrix(pkts, machines, cfg_cycle)
+    energy = compute_energy_matrix(pkts, machines, cfg_cycle, airtimes)
+    cyc_res = run_cyclic_hypercycle_scheduler(
+        pkts, machines, airtimes, cfg_cycle, E_full=energy,
+    )
 
     cycles = [c["cycle_index"] for c in cyc_res.cycle_results]
     arrivals = [c["num_arrivals"] for c in cyc_res.cycle_results]
@@ -317,16 +425,48 @@ def plot_graphs(results, base_config):
     cx = np.arange(len(cycles))
     cw = 0.2
 
-    ax.bar(cx - 1.5 * cw, arrivals, cw, label="New Arrivals", color="#1f77b4", edgecolor="black")
-    ax.bar(cx - 0.5 * cw, carried_in, cw, label="Carried In (Next Hop)", color="#9467bd", edgecolor="black")
-    ax.bar(cx + 0.5 * cw, scheduled, cw, label="Scheduled", color="#2ca02c", edgecolor="black")
-    ax.bar(cx + 1.5 * cw, drops, cw, label="Unscheduled this frame", color="#d62728", edgecolor="black")
+    ax.bar(
+        cx - 1.5 * cw,
+        arrivals,
+        cw,
+        label="New Arrivals",
+        color="#1f77b4",
+        edgecolor="black",
+    )
+    ax.bar(
+        cx - 0.5 * cw,
+        carried_in,
+        cw,
+        label="Carried In (Next Hop)",
+        color="#9467bd",
+        edgecolor="black",
+    )
+    ax.bar(
+        cx + 0.5 * cw,
+        scheduled,
+        cw,
+        label="Scheduled",
+        color="#2ca02c",
+        edgecolor="black",
+    )
+    ax.bar(
+        cx + 1.5 * cw,
+        drops,
+        cw,
+        label="Unscheduled this frame",
+        color="#d62728",
+        edgecolor="black",
+    )
 
     ax.set_xlabel("Minor Cycle Index (tau = 10s)")
     ax.set_ylabel("Packet Count")
-    ax.set_title("Figure 5: Cyclic Executive Carryover & Recovery Dynamics Across Frames")
+    ax.set_title(
+        "Figure 5: Cyclic Executive Carryover & Recovery Dynamics Across Frames",
+    )
     ax.set_xticks(cx)
-    ax.set_xticklabels([f"Cycle {i}\n[{i*10}-{(i+1)*10}s]" for i in cycles], fontsize=8)
+    ax.set_xticklabels(
+        [f"Cycle {i}\n[{i * 10}-{(i + 1) * 10}s]" for i in cycles], fontsize=8,
+    )
     ax.grid(axis="y", linestyle="--", alpha=0.6)
     ax.legend(frameon=True, facecolor="white", framealpha=0.9, loc="upper right")
     plt.savefig("output/cyclic_carryover_dynamics.png")
@@ -340,36 +480,64 @@ def plot_graphs(results, base_config):
 
     # (a) PDR in Stress Mode
     for algo, vals in results["stress_mode"]["data"].items():
-        axs[0, 0].plot(devs, vals["pdr"], label=algo, color=ALGO_COLORS[algo], marker=ALGO_MARKERS[algo], linewidth=1.8 if "Ours" in algo else 1.2)
+        axs[0, 0].plot(
+            devs,
+            vals["pdr"],
+            label=algo,
+            color=ALGO_COLORS[algo],
+            marker=ALGO_MARKERS[algo],
+            linewidth=1.8 if "Ours" in algo else 1.2,
+        )
     axs[0, 0].set_title("(a) Schedulability (PDR %) vs Traffic Load")
     axs[0, 0].set_xlabel("End-Devices")
     axs[0, 0].set_ylabel("PDR (%)")
-    axs[0, 0].grid(True, linestyle="--", alpha=0.5)
+    axs[0, 0].grid(visible=True, linestyle="--", alpha=0.5)
 
     # (b) Energy Consumption in Stress Mode with Deadlines
     for algo, vals in results["stress_mode"]["data"].items():
-        axs[0, 1].plot(devs, vals["energy"], label=algo, color=ALGO_COLORS[algo], marker=ALGO_MARKERS[algo], linewidth=1.8 if "Ours" in algo else 1.2)
+        axs[0, 1].plot(
+            devs,
+            vals["energy"],
+            label=algo,
+            color=ALGO_COLORS[algo],
+            marker=ALGO_MARKERS[algo],
+            linewidth=1.8 if "Ours" in algo else 1.2,
+        )
     axs[0, 1].set_title("(b) Fleet Radio Energy (Stress Mode mJ)")
     axs[0, 1].set_xlabel("End-Devices")
     axs[0, 1].set_ylabel("Energy (mJ)")
-    axs[0, 1].grid(True, linestyle="--", alpha=0.5)
+    axs[0, 1].grid(visible=True, linestyle="--", alpha=0.5)
 
     # (c) Scheduling Runtime (log scale)
     for algo, vals in results["period_mode"]["data"].items():
-        axs[0, 2].plot(devs, vals["time"], label=algo, color=ALGO_COLORS[algo], marker=ALGO_MARKERS[algo], linewidth=1.8 if "Ours" in algo else 1.2)
+        axs[0, 2].plot(
+            devs,
+            vals["time"],
+            label=algo,
+            color=ALGO_COLORS[algo],
+            marker=ALGO_MARKERS[algo],
+            linewidth=1.8 if "Ours" in algo else 1.2,
+        )
     axs[0, 2].set_yscale("log")
     axs[0, 2].set_title("(c) Scheduling Execution Runtime")
     axs[0, 2].set_xlabel("End-Devices")
     axs[0, 2].set_ylabel("Time (s, log scale)")
-    axs[0, 2].grid(True, linestyle="--", alpha=0.5, which="both")
+    axs[0, 2].grid(visible=True, linestyle="--", alpha=0.5, which="both")
 
     # (d) Makespan Comparison
     for algo, vals in results["period_mode"]["data"].items():
-        axs[1, 0].plot(devs, vals["makespan"], label=algo, color=ALGO_COLORS[algo], marker=ALGO_MARKERS[algo], linewidth=1.8 if "Ours" in algo else 1.2)
+        axs[1, 0].plot(
+            devs,
+            vals["makespan"],
+            label=algo,
+            color=ALGO_COLORS[algo],
+            marker=ALGO_MARKERS[algo],
+            linewidth=1.8 if "Ours" in algo else 1.2,
+        )
     axs[1, 0].set_title("(d) Timeline Span / Makespan (ms)")
     axs[1, 0].set_xlabel("End-Devices")
     axs[1, 0].set_ylabel("Span (ms)")
-    axs[1, 0].grid(True, linestyle="--", alpha=0.5)
+    axs[1, 0].grid(visible=True, linestyle="--", alpha=0.5)
 
     # (e) APR Fast-Path vs Simulation Fallback (Stress Mode)
     apr_data_s = results["stress_mode"]["apr_stats"]
@@ -379,8 +547,23 @@ def plot_graphs(results, base_config):
     pct_cert_s = 100.0 * cert_s / np.maximum(1, tot_s)
     pct_sim_s = 100.0 * sim_s / np.maximum(1, tot_s)
 
-    axs[1, 1].bar(x, pct_cert_s, width, label="Constructive admission", color="#2ca02c", edgecolor="black")
-    axs[1, 1].bar(x, pct_sim_s, width, bottom=pct_cert_s, label="Simulation Fallback Solver", color="#ff7f0e", edgecolor="black")
+    axs[1, 1].bar(
+        x,
+        pct_cert_s,
+        width,
+        label="Constructive admission",
+        color="#2ca02c",
+        edgecolor="black",
+    )
+    axs[1, 1].bar(
+        x,
+        pct_sim_s,
+        width,
+        bottom=pct_cert_s,
+        label="Simulation Fallback Solver",
+        color="#ff7f0e",
+        edgecolor="black",
+    )
     axs[1, 1].set_title("(e) APR Fast-Path vs Simulation (Stress)")
     axs[1, 1].set_xlabel("End-Devices")
     axs[1, 1].set_ylabel("Admission attempts (%)")
@@ -393,18 +576,25 @@ def plot_graphs(results, base_config):
     # (f) Peak Machine Load Makespan across ALL algorithms
     cfg_def = copy.deepcopy(base_config)
     pkts_def = generate_packets(cfg_def, machines)
-    P_def = compute_toa_matrix(pkts_def, machines, cfg_def)
-    E_def = compute_energy_matrix(pkts_def, machines, cfg_def, P_def)
-    base_def = run_all_deadline_baselines(pkts_def, machines, P_def, H_ms, max_demod, E_def)
-    cyc_def = run_cyclic_hypercycle_scheduler(pkts_def, machines, P_def, cfg_def, E_full=E_def)
+    default_airtimes = compute_toa_matrix(pkts_def, machines, cfg_def)
+    default_energies = compute_energy_matrix(
+        pkts_def, machines, cfg_def, default_airtimes,
+    )
+    base_def = run_all_deadline_baselines(
+        pkts_def, machines, default_airtimes, hypercycle_ms, max_demod, default_energies,
+    )
+    cyc_def = run_cyclic_hypercycle_scheduler(
+        pkts_def, machines, default_airtimes, cfg_def, E_full=default_energies,
+    )
 
     algos = list(ALGO_COLORS.keys())
     cyclic_loads = [0] * len(machines)
     for entry in cyc_def.entries:
         cyclic_loads[entry.machine_id] += entry.finish_time - entry.start_time
-    mach_loads = [max(cyclic_loads)]
-    for b_name in algos[1:]:
-        mach_loads.append(base_def[b_name]["result"].machine_makespan_ms)
+    mach_loads = [
+        max(cyclic_loads),
+        *(base_def[name]["result"].machine_makespan_ms for name in algos[1:]),
+    ]
 
     colors = [ALGO_COLORS[a] for a in algos]
     short_names = ["Ours", "FF", "EDF", "LTF", "STF", "SF-Greedy"]
@@ -416,12 +606,28 @@ def plot_graphs(results, base_config):
     axs[1, 2].set_xticks(bx)
     axs[1, 2].set_xticklabels(short_names, fontsize=8)
     axs[1, 2].grid(axis="y", linestyle="--", alpha=0.5)
-    for bar, val in zip(bars, mach_loads):
-        axs[1, 2].text(bar.get_x() + bar.get_width() / 2, val + 300, f"{val}ms", ha="center", va="bottom", fontsize=7.5, fontweight="bold")
+    for bar, val in zip(bars, mach_loads, strict=False):
+        axs[1, 2].text(
+            bar.get_x() + bar.get_width() / 2,
+            val + 300,
+            f"{val}ms",
+            ha="center",
+            va="bottom",
+            fontsize=7.5,
+            fontweight="bold",
+        )
 
     # Global legend at the top
     handles, labels = axs[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.05), fontsize=9, frameon=True)
+    fig.legend(
+        handles,
+        labels,
+        loc="lower center",
+        ncol=3,
+        bbox_to_anchor=(0.5, -0.05),
+        fontsize=9,
+        frameon=True,
+    )
 
     plt.tight_layout()
     plt.savefig("output/comprehensive_evaluation_dashboard.png", bbox_inches="tight")
@@ -429,22 +635,23 @@ def plot_graphs(results, base_config):
     print("  [6/6] Generated: output/comprehensive_evaluation_dashboard.png")
 
 
-def main():
+def main() -> None:
+    """Generate the benchmark figures."""
     config = load_config("config.json")
     device_counts = [20, 40, 50, 60, 80, 100, 120]
     results = run_experiments(device_counts, config)
 
     # Save raw json results
-    with open("output/deadline_evaluation_results.json", "w") as f:
+    with Path("output/deadline_evaluation_results.json").open("w") as f:
         json.dump(results, f, indent=2)
     print("\n  Raw benchmark metrics saved to: output/deadline_evaluation_results.json")
 
     # Generate graphs
     print("\n  Generating graphs...")
     plot_graphs(results, config)
-    print(f"\n{'='*72}")
-    print(f"  ALL 6 GRAPHS SUCCESSFULLY CREATED IN output/")
-    print(f"{'='*72}\n")
+    print(f"\n{'=' * 72}")
+    print("  ALL 6 GRAPHS SUCCESSFULLY CREATED IN output/")
+    print(f"{'=' * 72}\n")
 
 
 if __name__ == "__main__":

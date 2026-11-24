@@ -1,28 +1,30 @@
-"""
-LoRaWAN-Hypercycle-Scheduler  (Algorithm 3)
+"""LoRaWAN-Hypercycle-Scheduler  (Algorithm 3).
 
 End-to-end scheduling framework that integrates:
-  Phase 1 – Unrelated machine makespan minimisation (2-approximation)
-  Phase 2 – Per-channel EDF timeline with demod-aware placement
-  Phase 3 – Priority-based packet dropping (deadline + demod violations)
+  Phase 1 - Unrelated machine makespan minimisation (2-approximation)
+  Phase 2 - Per-channel EDF timeline with demod-aware placement
+  Phase 3 - Priority-based packet dropping (deadline + demod violations)
 
 The demod limit is checked DURING Phase 2 (segment tree) rather than as a
 post-hoc check, so violations are caught at placement time and packets are
 time-shifted or moved to another machine before resorting to drops.
 """
 
-from dataclasses import replace
 import heapq
-from typing import Dict, List, Optional, Tuple
+from dataclasses import replace
 
-from data_structures import (
-    Packet, Machine, ScheduleEntry, ScheduleResult, INF,
-)
-from segment_tree import SegmentTree
 from approximation.binary_search import find_2approx_assignment
 from approximation.graph_utils import compute_loads
+from data_structures import (
+    INF,
+    Machine,
+    Packet,
+    ScheduleEntry,
+    ScheduleResult,
+)
 from lorawan_toa import compute_cost_matrix
 from scheduler.energy_optimizer import energy_optimal_downshift
+from segment_tree import SegmentTree
 from validator.invariant_checker import (
     InvariantError,
     check_assignment_feasibility,
@@ -36,7 +38,7 @@ def _earliest_free_start(
     latest_finish: int,
     toa: int,
     max_demod: int,
-) -> Optional[int]:
+) -> int | None:
     """Earliest s >= start with s + toa <= latest_finish and a free demod path."""
     s = start
     while s + toa <= latest_finish:
@@ -48,17 +50,16 @@ def _earliest_free_start(
 
 
 def _build_edf_timeline_with_demod(
-    pkt_map: Dict[int, Packet],
-    machines: List[Machine],
-    P: List[List[int]],
-    alpha: List[int],
+    pkt_map: dict[int, Packet],
+    machines: list[Machine],
+    P: list[list[int]],
+    alpha: list[int],
     H_ms: int,
     max_demod: int,
-    candidate_ids: List[int],
+    candidate_ids: list[int],
     w_star: int,
-) -> Tuple[List[ScheduleEntry], List[Tuple[int, bool]]]:
-    """
-    Phase 2: build per-machine timelines under the gateway demodulation limit.
+) -> tuple[list[ScheduleEntry], list[tuple[int, bool]]]:
+    """Phase 2: build per-machine timelines under the gateway demodulation limit.
 
     Each machine runs non-preemptive EDF: among packets already released, the
     earliest deadline goes next; if none is released, the earliest release does.
@@ -77,7 +78,7 @@ def _build_edf_timeline_with_demod(
     release = [pkt_map[pid].release_time for pid in candidate_ids]
     deadline = [pkt_map[pid].deadline for pid in candidate_ids]
 
-    pending: List[List[int]] = [[] for _ in range(m)]
+    pending: list[list[int]] = [[] for _ in range(m)]
     for li in range(n):
         pending[alpha[li]].append(li)
 
@@ -85,7 +86,7 @@ def _build_edf_timeline_with_demod(
     load_cap = min(2 * w_star, H_ms)
     demod_tree = SegmentTree(H_ms)
     cursor = [0] * m
-    heap: List[Tuple[int, int, int]] = []  # (tentative_start, local_idx, machine)
+    heap: list[tuple[int, int, int]] = []  # (tentative_start, local_idx, machine)
 
     def push_next(j: int) -> None:
         jobs = pending[j]
@@ -102,27 +103,28 @@ def _build_edf_timeline_with_demod(
     for j in range(m):
         push_next(j)
 
-    entries: List[ScheduleEntry] = []
-    violators: List[Tuple[int, bool]] = []
+    entries: list[ScheduleEntry] = []
+    violators: list[tuple[int, bool]] = []
+
+    def start_on(job: int, machine: int, limit: int) -> int | None:
+        return _earliest_free_start(
+            demod_tree,
+            max(cursor[machine], release[job]),
+            limit,
+            P[job][machine],
+            max_demod,
+        )
 
     while heap:
         _, li, j = heapq.heappop(heap)
         latest_finish = min(deadline[li], H_ms)
-
-        def start_on(k: int) -> Optional[int]:
-            return _earliest_free_start(
-                demod_tree, max(cursor[k], release[li]),
-                latest_finish, P[li][k], max_demod,
-            )
-
-        target, s = j, start_on(j)
+        target, s = j, start_on(li, j, latest_finish)
         if s is None:
             # Deadline-aware repair: any machine that respects the Phase 1 bound.
             options = []
             for k in range(m):
-                if (k != j and P[li][k] <= w_star
-                        and loads[k] + P[li][k] <= load_cap):
-                    start = start_on(k)
+                if k != j and P[li][k] <= w_star and loads[k] + P[li][k] <= load_cap:
+                    start = start_on(li, k, latest_finish)
                     if start is not None:
                         options.append((start + P[li][k], k, start))
             if options:
@@ -133,8 +135,8 @@ def _build_edf_timeline_with_demod(
 
         if s is None:
             saturated = (
-                release[li] < latest_finish and
-                demod_tree.range_max(release[li], latest_finish - 1) >= max_demod
+                release[li] < latest_finish
+                and demod_tree.range_max(release[li], latest_finish - 1) >= max_demod
             )
             violators.append((li, saturated))
         else:
@@ -142,17 +144,19 @@ def _build_edf_timeline_with_demod(
             demod_tree.range_add(s, f - 1, 1)
             cursor[target] = f
             mach = machines[target]
-            entries.append(ScheduleEntry(
-                packet_id=candidate_ids[li],
-                machine_id=target,
-                start_time=s,
-                finish_time=f,
-                deadline=deadline[li],
-                deadline_met=True,
-                sf=mach.sf,
-                channel=mach.channel,
-                release_time=release[li],
-            ))
+            entries.append(
+                ScheduleEntry(
+                    packet_id=candidate_ids[li],
+                    machine_id=target,
+                    start_time=s,
+                    finish_time=f,
+                    deadline=deadline[li],
+                    deadline_met=True,
+                    sf=mach.sf,
+                    channel=mach.channel,
+                    release_time=release[li],
+                ),
+            )
 
         push_next(j)
 
@@ -160,16 +164,15 @@ def _build_edf_timeline_with_demod(
 
 
 def _pick_drop_victim(
-    violators: List[Tuple[int, bool]],
-    entries: List[ScheduleEntry],
-    candidate_ids: List[int],
-    pkt_map: Dict[int, Packet],
-    P: List[List[int]],
+    violators: list[tuple[int, bool]],
+    entries: list[ScheduleEntry],
+    candidate_ids: list[int],
+    pkt_map: dict[int, Packet],
+    P: list[list[int]],
 ) -> int:
-    """
-    Choose the packet to drop: the lowest (priority, -deadline, id) among the
-    violators and the scheduled packets that block them, so a high-priority
-    packet does not lose its slot to a low-priority one.
+    """Drop the lowest-priority packet among violators and their blockers.
+
+    Break ties by latest deadline and then lowest packet ID.
     """
     pool = set()
     for li, saturated in violators:
@@ -188,18 +191,16 @@ def _pick_drop_victim(
 
 
 def lorawan_hypercycle_scheduler(
-    packets: List[Packet],
-    machines: List[Machine],
-    P_full: List[List[int]],
+    packets: list[Packet],
+    machines: list[Machine],
+    P_full: list[list[int]],
     H_ms: int,
     max_demod: int,
     check_invariants: bool = False,
-    E_full: Optional[List[List[float]]] = None,
+    E_full: list[list[float]] | None = None,
     enable_energy_opt: bool = True,
 ) -> ScheduleResult:
-    """
-    Algorithm 3 + Algorithm 4 (Energy Optimization):
-    LoRaWAN-Hypercycle-Scheduler with Energy Minimization.
+    """Schedule a LoRaWAN hypercycle with energy minimization (Algorithms 3 and 4).
 
     Complete end-to-end scheduling pipeline:
       1. Clamp deadlines to H. Drop packets with no usable machine.
@@ -223,10 +224,12 @@ def lorawan_hypercycle_scheduler(
     packets = [replace(pkt, deadline=min(pkt.deadline, H_ms)) for pkt in packets]
 
     pkt_by_id = {pkt.id: pkt for pkt in packets}
-    candidate_ids: List[int] = []
+    candidate_ids: list[int] = []
     for pkt in packets:
-        if any(toa < INF and max(0, pkt.release_time) + toa <= pkt.deadline
-               for toa in P_full[pkt.id]):
+        if any(
+            toa < INF and max(0, pkt.release_time) + toa <= pkt.deadline
+            for toa in P_full[pkt.id]
+        ):
             candidate_ids.append(pkt.id)
         else:
             result.add_drop(pkt.id)
@@ -237,25 +240,36 @@ def lorawan_hypercycle_scheduler(
         n_cand = len(candidate_ids)
 
         # Local matrices: local_idx → candidate_ids[local_idx]
-        P_local = [list(P_full[pid]) for pid in candidate_ids]
-        E_local = None
+        local_toas = [list(P_full[pid]) for pid in candidate_ids]
+        local_energy = None
         if E_full is not None:
-            E_local = [list(E_full[pid]) for pid in candidate_ids]
+            local_energy = [list(E_full[pid]) for pid in candidate_ids]
 
         # ---- Phase 1: Makespan Minimisation ---- #
-        C_local = compute_cost_matrix(P_local, m)
+        local_costs = compute_cost_matrix(local_toas, m)
 
         alpha, w_star = find_2approx_assignment(
-            n_cand, m, P_local, C_local, b, H_ms=H_ms,
+            n_cand,
+            m,
+            local_toas,
+            local_costs,
+            b,
+            H_ms=H_ms,
             check_invariants=check_invariants,
         )
 
         # No assignment within H, or makespan above H: drop one and restart Phase 1.
-        makespan = max(compute_loads(n_cand, m, P_local, alpha)) if alpha is not None else 0
+        makespan = (
+            max(compute_loads(n_cand, m, local_toas, alpha)) if alpha is not None else 0
+        )
         if alpha is None or makespan > H_ms:
             victim_id = min(
                 candidate_ids,
-                key=lambda pid: (pkt_by_id[pid].priority, -pkt_by_id[pid].deadline, pid),
+                key=lambda pid: (
+                    pkt_by_id[pid].priority,
+                    -pkt_by_id[pid].deadline,
+                    pid,
+                ),
             )
             result.add_drop(victim_id)
             candidate_ids.remove(victim_id)
@@ -265,12 +279,12 @@ def lorawan_hypercycle_scheduler(
         result.phase1_packet_ids = list(candidate_ids)
 
         # ---- Phase 1.5: Energy-Optimal Capacity-Constrained Downshift ---- #
-        if E_local is not None and enable_energy_opt:
+        if local_energy is not None and enable_energy_opt:
             alpha, energy_stats = energy_optimal_downshift(
                 n=n_cand,
                 m=m,
-                P=P_local,
-                E=E_local,
+                P=local_toas,
+                E=local_energy,
                 alpha=alpha,
                 w_star=w_star,
                 machines=machines,
@@ -279,38 +293,44 @@ def lorawan_hypercycle_scheduler(
             result.energy_stats = energy_stats
 
         if check_invariants:
-            check_assignment_feasibility(n_cand, m, P_local, alpha, w_star)
+            check_assignment_feasibility(n_cand, m, local_toas, alpha, w_star)
 
         # ---- Phase 2 + 3: EDF timeline with demod check ---- #
         # Retry Phase 2 after dropping offenders without re-running Phase 1
         while candidate_ids:
             entries, violators = _build_edf_timeline_with_demod(
-                pkt_by_id, machines, P_local, alpha, H_ms, max_demod,
-                candidate_ids, w_star,
+                pkt_by_id,
+                machines,
+                local_toas,
+                alpha,
+                H_ms,
+                max_demod,
+                candidate_ids,
+                w_star,
             )
 
             if not violators:
                 # ---- All clear: build final result ---- #
                 result.entries = entries
                 result.makespan_ms = max(
-                    (e.finish_time for e in entries), default=0
+                    (e.finish_time for e in entries),
+                    default=0,
                 )
-                final_loads = compute_loads(len(candidate_ids), m, P_local, alpha)
+                final_loads = compute_loads(len(candidate_ids), m, local_toas, alpha)
                 result.machine_makespan_ms = max(final_loads, default=0)
                 result.feasible = True
 
                 if check_invariants:
                     if result.machine_makespan_ms > 2 * w_star:
-                        raise InvariantError(
-                            f"Load {result.machine_makespan_ms} > 2w* = {2 * w_star}"
-                        )
+                        msg = f"Load {result.machine_makespan_ms} > 2w* = {2 * w_star}"
+                        raise InvariantError(msg)
                     check_schedule_validity(entries, machines, H_ms, max_demod)
 
-                if E_local is not None:
+                if local_energy is not None:
                     final_e_mj = sum(
-                        E_local[li][alpha[li]]
+                        local_energy[li][alpha[li]]
                         for li in range(len(candidate_ids))
-                        if E_local[li][alpha[li]] < INF
+                        if local_energy[li][alpha[li]] < INF
                     )
                     result.energy_stats["scheduled_energy_mj"] = round(final_e_mj, 3)
 
@@ -318,16 +338,20 @@ def lorawan_hypercycle_scheduler(
 
             # ---- Drop a violator or a lower-priority blocker ---- #
             victim_id = _pick_drop_victim(
-                violators, entries, candidate_ids, pkt_by_id, P_local,
+                violators,
+                entries,
+                candidate_ids,
+                pkt_by_id,
+                local_toas,
             )
             result.add_drop(victim_id)
 
             victim_idx = candidate_ids.index(victim_id)
             candidate_ids.pop(victim_idx)
             alpha.pop(victim_idx)
-            P_local.pop(victim_idx)
-            if E_local is not None:
-                E_local.pop(victim_idx)
+            local_toas.pop(victim_idx)
+            if local_energy is not None:
+                local_energy.pop(victim_idx)
 
         # If all candidates dropped
         result.feasible = False
