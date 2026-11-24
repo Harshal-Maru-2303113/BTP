@@ -20,7 +20,7 @@
 \setbeamercolor{structure}{fg=primarydark}
 
 % Presentation Meta
-\title[Real-Time LoRaWAN Scheduling]{A 2-Approximation for Real-Time Scheduling in LoRaWAN Under Demodulator Constraints}
+\title[Real-Time LoRaWAN Scheduling]{LoRaWAN Packet Scheduling with a Machine-Load Approximation Guarantee}
 \subtitle{B.Tech Project Presentation}
 \author{BTP Candidate}
 \institute[BTP Project]{Department of Computer Science and Engineering}
@@ -48,10 +48,10 @@
     \end{column}
     \begin{column}{0.48\textwidth}
       \begin{block}{3. Lower Energy Than Heuristics}
-        Fleet energy \textbf{12\%--26\%} lower than the baselines at a higher makespan. Phase 1.5 itself adds a further 0.4\% within the $2 w^*$ bound.
+        On the monolithic periodic instance, the energy pass reduced modeled energy from 7351.2 to 5894.3 mJ within the $2 w^*$ load cap.
       \end{block}
       \begin{block}{4. Proven Lower Bound on OPT}
-        A closed-form bound that can disprove feasibility before scheduling. On our benchmark it reaches \textbf{1,048 ms}, close to $w^* = 1{,}053$ ms.
+        A closed-form bound that can disprove feasibility before scheduling. On our benchmark it reaches \textbf{1,237 ms}, while $w^* = 1{,}075$ ms.
       \end{block}
     \end{column}
   \end{columns}
@@ -120,7 +120,7 @@
     For each packet $i$ currently assigned to $(ch_1, SF_{\text{high}})$, attempt reassignment to $(ch_2, SF_{\text{low}})$ where $SF_{\text{low}} < SF_{\text{high}}$:
     $$\text{Accept if and only if: } L_{ch_2, SF_{\text{low}}} + p_{i, (ch_2, SF_{\text{low}})} \le 2 \cdot w^*$$
   \end{block}
-  \textbf{Result:} Keeps $C_{\max} \le 2 w^*$. Phase 1 already favours low SFs, so this step saves only 0.4\% on our benchmark (22.4 mJ).
+  \textbf{Result:} Keeps $C_{\max} \le 2 w^*$. This step saved 19.8\% (1456.8 mJ) on the periodic benchmark.
 \end{frame}
 
 % Slide 7: Hierarchical Cyclic Executive & Inter-Cycle Carryover
@@ -141,56 +141,21 @@
   \end{itemize}
 \end{frame}
 
-% Slide 8: Incremental Cyclic Scheduling with APR Ratio
-\begin{frame}{Incremental Per-Cycle Scheduling with A Priori Ratio (APR)}
-  \begin{columns}[T]
-    \begin{column}{0.54\textwidth}
-      \begin{block}{Per-Cycle Dispatch Sequence}
-        \textbf{For each minor cycle $k$ (duration $\tau_k$):}
-        \begin{itemize}
-          \item Assemble $\mathcal{M} = \text{pending} \cup \text{arrivals}$; sort by deadline
-          \item Initialize $\mathcal{S}_{\text{done}} \leftarrow \emptyset$
-          \item \textbf{For each message $J_i \in \mathcal{M}$:}
-          \begin{itemize}
-            \item \textbf{APR Check ($UB \le \tau_k$):} If feasible, add $J_i \to \mathcal{S}_{\text{done}}$ \emph{without running packing algorithm}
-            \item \textbf{Packing Fallback ($UB > \tau_k$):} Execute combinatorial flow packing on $\mathcal{S}_{\text{done}} \cup \{J_i\}$
-            \item \textbf{Feasible Schedule:} Add $J_i \to \mathcal{S}_{\text{done}}$
-            \item \textbf{Infeasible \& $D_i \le t_{k+1}$:} \textbf{Report deadline failure} (unrecoverable drop)
-            \item \textbf{Infeasible \& $D_i > t_{k+1}$:} Defer to pending carryover buffer with \textbf{no priority boost} ($\Pi'_i = \Pi_i$)
-          \end{itemize}
-        \end{itemize}
-      \end{block}
-    \end{column}
-    \begin{column}{0.43\textwidth}
-      \begin{block}{Why Use APR Ratio?}
-        \begin{itemize}
-          \item \textbf{Zero Simulation Overhead:} When analytical bound proves schedulability, simulation is skipped entirely.
-          \item \textbf{Embedded Real-Time Admittance:} Gateway checks $O(1)$ arithmetic bound, saving battery and CPU cycles.
-          \item \textbf{Safety Valve:} Combinatorial flow solver invoked only when congestion threatens deadlines.
-        \end{itemize}
-      \end{block}
-    \end{column}
-  \end{columns}
+\begin{frame}{Admission requires a schedule}
+Each frame tests its packets in deadline order.
+\begin{enumerate}
+\item For a trial set compute $L=\max(\max_i a_i,\lceil\sum_i a_i/m\rceil)$, where $a_i$ is the fastest eligible airtime.
+\item Place each packet after its release on a free machine and a receiver lane. Check its deadline, the frame end and the machine load cap $2L$.
+\item Keep the complete placement. If this attempt fails, try full packing. A failed trial leaves earlier admissions intact.
+\end{enumerate}
 \end{frame}
 
-% Slide 9: Theoretical APR Foundations (LST 1990 & Potts 1985)
-\begin{frame}{Theoretical APR Foundations: Lenstra-Shmoys-Tardos (1990)}
-  \begin{itemize}
-    \item \textbf{The Reference Approximation Algorithm (LST 1990 \& Potts 1985):}
-    \begin{itemize}
-      \item Formulates parametric LP relaxation $\text{LP}(T)$, giving fractional bound $\text{OPT}_{\text{LP}} \le \text{OPT}$.
-      \item Rounds fractional extreme points to construct integer schedule with $C_{\max} \le 2 \cdot \text{OPT}$.
-    \end{itemize}
-    \item \textbf{Closed-Form Reference Lower Bound:}
-    $$LB_{\text{LST}} = \max\left( \max_i \min_j p_{ij}, \; \left\lceil \frac{\sum_i \min_j p_{ij}}{m} \right\rceil \right) \le \text{OPT}$$
-    \item \textbf{Gateway Concurrency Limit ($N_{\text{demod}}^{\max} \le 8$ simultaneous packets):}
-    $$LB_{\text{demod}} = \frac{1}{N_{\text{demod}}^{\max}} \sum_i \min_j p_{ij} \implies \text{OPT}_{\text{LB}} = \max(LB_{\text{LST}}, LB_{\text{demod}})$$
-    \item \textbf{Analytical Upper Bound on Combinatorial Flow Schedule:}
-    $$UB = \max\left( 2 \cdot \text{OPT}_{\text{LB}}, \; LB_{\text{demod}} \right)$$
-  \end{itemize}
-  \begin{alertblock}{Zero-Simulation Soundness Proof}
-    Since $C_{\max}^{\text{GMW}} \le UB$, if $UB \le \tau_k$, then $C_{\max}^{\text{GMW}} \le \tau_k$ is \textbf{mathematically guaranteed}. Running the simulation is redundant!
-  \end{alertblock}
+\begin{frame}{Why average load cannot certify a deadline}
+Three packets each need 4 ms on the same machine. Two other machines are idle and unusable. All deadlines are 10 ms.
+\[
+L=4\text{ ms},\qquad 2L=8\text{ ms},\qquad \text{required time}=12\text{ ms}.
+\]
+The constructive test catches the bottleneck. Every accepted schedule provides explicit per-packet intervals and satisfies $C_{\max}^{\rm mach}\leq2L\leq2\,\mathrm{OPT}$ on the fast path.
 \end{frame}
 
 % Slide 10: Evaluation against 5 Physical Deadline Baselines
@@ -200,18 +165,18 @@
       \begin{table}[h]
         \centering
         \scriptsize
-        \begin{tabular}{lcccc}
+        \resizebox{\linewidth}{!}{\begin{tabular}{lcccc}
           \toprule
           \textbf{Algorithm} & \textbf{PDR} & \textbf{Makespan} & \textbf{Energy} & \textbf{Time} \\
           \midrule
-          \textbf{Ours (Cyclic APR)} & \textbf{100.0\%} & \textbf{90,176 ms} & \textbf{5,944 mJ} & 0.104 s \\
-          First-Fit (FF-Deadline) & 100.0\% & 90,692 ms & 5,820 mJ & 0.005 s \\
-          Earliest Deadline First (EDF) & 100.0\% & 90,150 ms & 5,820 mJ & 0.020 s \\
-          Largest Time First (LTF) & 100.0\% & 90,124 ms & 5,820 mJ & 0.014 s \\
-          Shortest Time First (STF) & 100.0\% & 90,150 ms & 5,820 mJ & 0.017 s \\
-          Smallest SF First (SF-Greedy) & 100.0\% & 90,692 ms & 5,820 mJ & 0.004 s \\
+          \textbf{Ours (Cyclic APR)} & \textbf{100.0\%} & \textbf{90,124 ms} & \textbf{5,894 mJ} & 1.1324 s \\
+          First-Fit (FF-Deadline) & 100.0\% & 90,692 ms & 5,820 mJ & 0.0051 s \\
+          Earliest Deadline First (EDF) & 100.0\% & 90,150 ms & 5,820 mJ & 0.0197 s \\
+          Largest Time First (LTF) & 100.0\% & 90,124 ms & 5,820 mJ & 0.0156 s \\
+          Shortest Time First (STF) & 100.0\% & 90,150 ms & 5,820 mJ & 0.0163 s \\
+          Smallest SF First (SF-Greedy) & 100.0\% & 90,692 ms & 5,820 mJ & 0.0040 s \\
           \bottomrule
-        \end{tabular}
+        \end{tabular}}
       \end{table}
       \begin{itemize}
         \scriptsize
@@ -223,44 +188,19 @@
       \begin{block}{APR Short-Circuit Efficiency}
         \textbf{Normal Periodic Cycles ($n=224$):}
         \begin{itemize}
-          \item \textbf{Certified by APR Bound:} \textbf{224 / 224} (100\%)
-          \item \textbf{Packing Solver Runs:} \textbf{0}
+          \item Constructive admissions: 152 of 224
+          \item Full packing trials: 72
         \end{itemize}
-        The heavy combinatorial solver acts strictly as an on-demand safety net during traffic surges.
+        Each accepted trial supplies the schedule used for dispatch.
       \end{block}
     \end{column}
   \end{columns}
 \end{frame}
 
-% Slide 11: Algorithm Defense (Why Ours is Superior)
-\begin{frame}{Algorithm Defense: Why Ours is Superior for Real LoRaWAN}
-  \begin{columns}[T]
-    \begin{column}{0.48\textwidth}
-      \begin{block}{1. Fleet Battery Lifetime}
-        \begin{itemize}
-          \item Greedy list schedulers greedily offload packets to SF10--SF12 to minimize makespan.
-          \item SF12 consumes up to \textbf{24$\times$ more energy} than SF7.
-          \item Greedy uses \textbf{25.9\% more battery energy} ($7{,}458\text{ mJ}$ vs. $5{,}922\text{ mJ}$).
-          \item Ours saves \textbf{2+ years} of sensor battery life!
-        \end{itemize}
-      \end{block}
-      \begin{block}{2. Hardware Demodulation Limits}
-        Continuous $\Omega(t) \le 8$ limit enforced at every microsecond via segment tree.
-      \end{block}
-    \end{column}
-    \begin{column}{0.48\textwidth}
-      \begin{block}{3. Provable Worst-Case Safety}
-        \begin{itemize}
-          \item On unrelated machines ($R \parallel C_{\max}$), heuristics have an \textbf{unbounded ($\infty$) worst-case ratio}.
-          \item In disaster/alarm bursts, heuristics make early greedy errors that cause catastrophic collapse.
-          \item Ours has an \textbf{ironclad mathematical proof}: $C_{\max} \le 2 \cdot \text{OPT}$ always.
-        \end{itemize}
-      \end{block}
-      \begin{block}{4. APR Embedded Feasibility}
-        Zero simulation runs on normal traffic; instant $O(1)$ packet admittance on microcontrollers.
-      \end{block}
-    \end{column}
-  \end{columns}
+\begin{frame}{Interpreting the deadline experiments}
+On the 50-device periodic workload all six methods delivered 224 packets. With tight deadlines the cyclic scheduler and EDF each delivered 136 packets, using 3298.8 mJ of modeled energy. The fraction scheduled depends on the traffic and admission policy.
+
+The two-approximation concerns maximum assigned airtime on a logical machine. Packet delivery over a radio link and battery lifetime require additional measurements.
 \end{frame}
 
 % Slide 8: Proven Lower Bound
@@ -269,7 +209,7 @@
     \item With $a_i = \min_j p_{ij}$ and $r_j = \max_i a_i / p_{ij}$, for any assignment with loads at most $L$:
     $$\sum_i a_i \le L \sum_j r_j \quad \implies \quad \text{OPT} \ge \left\lceil \frac{\sum_i a_i}{\sum_j r_j} \right\rceil$$
     \item Combined with the longest job and the load of jobs forced onto one machine.
-    \item \textbf{On our deployment:} the bound is $1{,}048$ ms, and $w^* = 1{,}053$ ms.
+    \item \textbf{On our deployment:} the eligible-set bound is $1{,}237$ ms, and $w^* = 1{,}075$ ms.
   \end{itemize}
   \begin{alertblock}{What This Does and Does Not Prove}
     If the bound exceeds $H$, some packet must drop. If it does not, nothing is proven: deadlines and the demodulation limit still need the scheduler. Example: 100 packets at $t = 0$ with 100 ms deadlines have a low bound, yet most are dropped.
@@ -282,9 +222,9 @@
     \begin{column}{0.5\textwidth}
       \textbf{Makespan on $n = 224$ packets:}
       \begin{itemize}
-        \item $\text{OPT} \in [1{,}053, 1{,}240]$ ms (lower bound, best ILP found).
-        \item 2-Approx Machine Load: $2{,}105$ ms.
-        \item \textbf{Ratio to best known:} $\mathbf{1.698} \le 2$
+        \item Exact $\text{OPT}=1238$ ms (counting bound and matching assignment).
+        \item 2-Approx Machine Load: $2{,}145$ ms.
+        \item \textbf{Ratio to exact optimum:} $\mathbf{1.733} \le 2$
       \end{itemize}
       \textbf{Hardware Invariants (Default Run):}
       \begin{itemize}
@@ -302,7 +242,7 @@
           \toprule
           \textbf{Algorithm} & \textbf{Makespan (ms)} & \textbf{Energy (mJ)} \\
           \midrule
-          \textbf{2-Approx (Ours)} & \textbf{2,105} & \textbf{5,922.7} \\
+          \textbf{2-Approx (Ours)} & \textbf{2,145} & \textbf{5,894.3} \\
           Max-Min & 1,323 & 7,355.3 \\
           Greedy List & 1,338 & 7,458.1 \\
           Min-Min & 1,452 & 7,440.7 \\
@@ -312,6 +252,25 @@
       \end{table}
     \end{column}
   \end{columns}
+\end{frame}
+
+\begin{frame}{When does extra scheduling time buy better service?}
+\textbf{10,000 packets, grouped alarms.} Medians across three paired device populations.
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Scheduler & All on time & Critical on time & CPU seconds \\
+\midrule
+Cyclic packing & 4800 & 96.02\% & 5.50 \\
+EDF & 4850 & 47.62\% & 0.99 \\
+Priority-aware EDF & 4860 & 94.76\% & 0.96 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{itemize}
+\item Against priority-aware EDF, packing admitted 10--40 more alarms per trace. At a 10:1 priority weight, this improved weighted service on every seed.
+\item With synchronized, period-length deadlines, first-fit admitted all 10000; cyclic planning exceeded 45 CPU seconds on all three seeds.
+\end{itemize}
 \end{frame}
 
 % Slide 10: Conclusion & Deliverables

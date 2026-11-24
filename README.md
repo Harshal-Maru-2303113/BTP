@@ -30,7 +30,7 @@ Schedule **n** real-time LoRa packets across **m = N_ch × N_sf** logical machin
        ┌────────────────────────────────────────────────────────┐
        │             scheduler/lorawan_scheduler.py             │
        │  Phase 1: 2-Approx Makespan (below)                    │
-       │  Phase 1.5: Energy-Optimal Downshifting (Algorithm 4)  │
+       │  Phase 1.5: Greedy Energy Downshifting (Algorithm 4)  │
        │  Phase 2: EDF Timeline + Demod Check + Repair          │
        │  Phase 3: Priority-Based Dropping                       │
        │                                                        │
@@ -77,38 +77,17 @@ Per-machine non-preemptive Earliest Deadline First placement with a **segment tr
 - **Incremental Per-Cycle Schedulability Loop with APR Check:**
   1. For each minor cycle $k \in \{0, \dots, K-1\}$, candidate messages $\mathcal{M} = \text{pending carryover} \cup \text{new arrivals}$, sorted ascending by deadline.
   2. For each message $J_i \in \mathcal{M}$:
-     - Evaluate **A Priori Schedulability Ratio (APR)** on $\mathcal{S}_{\text{done}} \cup \{J_i\}$.
-     - **If Feasible ($UB \le \tau_k$):** Admit $J_i \to \mathcal{S}_{\text{done}}$ directly **without simulating the packing algorithm**; advance to next message.
-     - **If Infeasible ($UB > \tau_k$):** Invoke the combinatorial flow packing solver (`lorawan_hypercycle_scheduler`).
-     - If packing algorithm succeeds: Add $J_i \to \mathcal{S}_{\text{done}}$.
-     - If packing algorithm fails:
-       - If deadline expires at or before minor cycle end ($D_i \le t_{k+1}$): **Report unrecoverable deadline failure** (drop).
-       - Else ($D_i > t_{k+1}$): Add $J_i$ to pending carryover buffer for cycle $k+1$ with **no priority enhancement**, and advance to next message.
+     - Try a constructive schedule for the trial set. On failure, run full packing. Keep the latest complete schedule. Defer a rejected packet only while its deadline and hop budget permit.
 
----
+## Admission and its proof
 
-## The A Priori Ratio (APR): Theoretical Foundation
+For each trial set let $a_i=\min_j p_{ij}$ and $L=\max(\max_i a_i,\lceil\sum_i a_i/m\rceil)$. Every assignment spends at least $a_i$ on packet $i$, so $L\leq\mathrm{OPT}$ for the machine-load objective.
 
-### The "Other Algorithm" Used in APR: Lenstra, Shmoys, and Tardos (1990)
-In theoretical computer science, finding the optimal makespan $\text{OPT}$ on unrelated parallel machines ($R \parallel C_{\max}$) is strongly NP-hard. The foundational theoretical algorithm that establishes the lower bound and 2-approximation benchmark is:
+The fast path processes packets in deadline order. It chooses a finite machine option with duration at most $L$ and resulting load at most $2L$. The start is the latest of release, machine availability and earliest receiver availability. The finish must fit both the packet deadline and the frame. With energy enabled, the first preference among eligible placements is lower modeled energy. The scheduler keeps the complete placement as the admission witness.
 
-> **Lenstra, Shmoys, and Tardos (1990)**  
-> *"Approximation algorithms for scheduling unrelated parallel machines"*, Mathematical Programming 46(1-3), pp. 259–271. *(Full paper downloaded in [`papers/lenstra1990_approximation_algorithms_scheduling_unrelated_parallel_machines.pdf`](papers/lenstra1990_approximation_algorithms_scheduling_unrelated_parallel_machines.pdf))*.  
-> Accompanied by **C. N. Potts (1985)** (*Discrete Applied Mathematics*).
+Inductively each appended interval respects its time window and starts after the previous use of both resources. Each receiver lane serves one packet at a time, so occupancy stays within the configured limit. The load check gives $C_{\max}^{\mathrm{mach}}\leq 2L\leq 2\mathrm{OPT}$ on this trial set. When construction fails, the scheduler tries the full packing algorithm and retains the previous successful schedule if the new candidate is deferred or dropped.
 
-### Mathematical Derivation of the APR Check
-1. **Potts & LST Closed-Form Lower Bound:**
-   $$LB_{\text{LST}} = \max\left( \max_{i} \min_{j} p_{ij}, \; \left\lceil \frac{\sum_i \min_j p_{ij}}{m} \right\rceil \right) \le \text{OPT}$$
-2. **LoRaWAN Gateway Concurrency Limit ($N_{\text{demod}}^{\max} \le 8$ simultaneous packets):**
-   $$LB_{\text{demod}} = \frac{1}{N_{\text{demod}}^{\max}} \sum_{i} \min_{j} p_{ij} \implies \text{OPT}_{\text{LB}} = \max(LB_{\text{LST}}, LB_{\text{demod}})$$
-3. **Our Combinatorial 2-Approximation Upper Bound (Gairing et al. 2007):**
-   $$UB = \max\left( 2 \cdot \text{OPT}_{\text{LB}}, \; LB_{\text{demod}} \right)$$
-4. **Zero-Simulation Admittance Proof:**
-   Since our combinatorial flow solver is proven to satisfy $\text{Makespan}(\text{Algo}) \le 2 \cdot \text{OPT}_{\text{LB}} \le UB$, if:
-   $$UB \le \tau_k \quad \text{and} \quad \forall d \in \{D_j\}, \; UB(\mathcal{C}_{\le d}) \le d$$
-   then $\text{Makespan}(\text{Algo}) \le \tau_k$ is **mathematically guaranteed**. The gateway skips the combinatorial simulation with 100% mathematical certainty, saving vital CPU cycles on embedded hardware.
-
----
+Three packets of 4 ms restricted to one of three machines illustrate the error in the former rule. With release zero, deadline and frame length 10 ms, and three receivers, $L=4$ ms. The former test accepted because $2L=8$ ms, although the only usable machine needs 12 ms. Gairing et al., Theorem 3.4, bounds assignment load against the optimum. It supplies no deadline admission test.
 
 ## Baseline Comparison: 5 Physical Deadline-Constrained Algorithms
 
@@ -126,37 +105,18 @@ We evaluate our Cyclic APR-Packing Scheduler against **5 physical deadline-const
 
 | Algorithm | PDR (%) | Sched / Total | Makespan (ms) | Energy (mJ) | Time (s) |
 |:---|:---:|:---:|:---:|:---:|:---:|
-| **Ours (Cyclic APR-Packing)** | **100.0%** | **224 / 224** | **90,176** | **5,944.3** | **0.1041** |
-| First-Fit (FF-Deadline) | 100.0% | 224 / 224 | 90,692 | 5,819.6 | 0.0046 |
-| Earliest Deadline First (EDF) | 100.0% | 224 / 224 | 90,150 | 5,819.6 | 0.0199 |
-| Largest Time First (LTF / LPT) | 100.0% | 224 / 224 | 90,124 | 5,819.6 | 0.0141 |
-| Shortest Time First (STF / SPT) | 100.0% | 224 / 224 | 90,150 | 5,819.6 | 0.0168 |
-| Smallest SF First (SF-Greedy) | 100.0% | 224 / 224 | 90,692 | 5,819.6 | 0.0042 |
+| **Ours (Cyclic APR-Packing)** | **100.0%** | **224 / 224** | **90,124** | **5,893.6** | **1.1324** |
+| First-Fit (FF-Deadline) | 100.0% | 224 / 224 | 90,692 | 5,819.6 | 0.0051 |
+| Earliest Deadline First (EDF) | 100.0% | 224 / 224 | 90,150 | 5,819.6 | 0.0197 |
+| Largest Time First (LTF / LPT) | 100.0% | 224 / 224 | 90,124 | 5,819.6 | 0.0156 |
+| Shortest Time First (STF / SPT) | 100.0% | 224 / 224 | 90,150 | 5,819.6 | 0.0163 |
+| Smallest SF First (SF-Greedy) | 100.0% | 224 / 224 | 90,692 | 5,819.6 | 0.0040 |
 
-**APR Short-Circuit Efficiency:** **224 / 224 packets (100%)** certified via analytical APR bound ($0$ packing runs required in normal cycles).
+Of 224 periodic admission attempts, 152 used a constructive schedule and 72 invoked full packing. In the tight-deadline run at the same device count, the scheduler delivered 136 of 224 packets (60.71%). EDF delivered the same count with the same modeled energy. Runtime is a host measurement. These experiments measure scheduled packets and modeled energy. They do not measure radio reception or battery lifetime.
 
----
+## Stress tests at 10,000 packets
 
-## Defense Guide: Why Our Algorithm is Superior in Real LoRaWAN
-
-If asked: *"Why do classical heuristics (e.g. Min-Min, Greedy) achieve lower makespan on simple random tests?"*
-
-### The 4 Core Arguments for Your Defense:
-1. **Fleet Battery Energy (The True IoT Constraint):**
-   - Greedy heuristics greedily offload packets onto higher Spreading Factors (SF10–SF12) to save a split-second of makespan.
-   - SF12 consumes **up to 24× more radio energy** than SF7.
-   - Greedy Least-Loaded consumes **$7{,}458\text{ mJ}$** vs. our **$5{,}922\text{ mJ}$** (**25.9% more energy!**).
-   - In a 100-second hypercycle, shaving makespan from 2.1s to 1.3s gives zero user benefit, but consuming 26% more energy cuts sensor battery life by years.
-2. **Provable Worst-Case Safety vs. Heuristic Disasters:**
-   - On unrelated machines ($R \parallel C_{\max}$), **heuristics have an unbounded approximation ratio ($\infty$)** and possess zero safety guarantees.
-   - During emergency alarm bursts (e.g., synchronized flood/fire sensor alerts), heuristics make early greedy errors that lead to catastrophic bottlenecks and packet loss.
-   - Our algorithm has an **ironclad mathematical proof ($C_{\max} \le 2 \cdot \text{OPT}$)** under ANY traffic distribution.
-3. **APR Zero-Compute Embedded Real-Time Feasibility:**
-   - Under normal periodic traffic, **100% of packets are admitted via the $O(1)$ analytical APR check** without ever executing the flow simulation.
-   - Embedded gateway microcontrollers (ARM Cortex / Raspberry Pi) admit traffic with negligible CPU power, invoking the flow solver only during heavy congestion.
-4. **Physical Demodulator Concurrency ($\Omega(t) \le 8$):**
-   - Semtech SX1301/SX1302 gateway silicon cannot demodulate more than 8 concurrent transmissions network-wide.
-   - Our segment tree engine strictly enforces continuous $\Omega(t) \le 8$ validity at every microsecond.
+[Comparison across traffic configurations, critical packet admissions, runtime and frame sizes](deadline_stress_study.md).
 
 ## Quick Start
 
@@ -221,11 +181,11 @@ All parameters are in [`config.json`](config.json):
 | Scheduled | 224 (100%) | 80 (35.7%) |
 | Dropped | 0 | 144 (64.3%) |
 | Timeline span | 90,150 ms / 100,000 ms | 90,088 ms / 100,000 ms |
-| Machine load makespan | 2,105 ms | 864 ms |
-| w* (OPT ≥ w*) on all 224 packets | 1,053 ms | 1,053 ms |
+| Machine load makespan | 2,145 ms | 848 ms |
+| w* (OPT ≥ w*) on all 224 packets | 1,075 ms | 1,075 ms |
 | Max concurrent demod | 8/8 | 8/8 |
 
-On all 224 packets OPT is in [1,053, 1,240] ms: the upper end is the best ILP solution in 60 s, not proven optimal. In period mode the ratio is 2,105 / 1,240 = 1.698 against the best known solution, and 1.999 against the lower bound. Max-Min reaches 1,323 ms on the same packets, so the heuristics have the lower makespan here. This algorithm's benefit is the worst-case guarantee and lower energy use.
+The exact machine-load optimum for all 224 packets is **1,238 ms**. The monolithic scheduler uses 2,145 ms on its busiest machine, a ratio of **1.733**. Section 12 gives the counting lower bound and a matching assignment. [Proof and reproducible certificate](upper_bound_proof.md#12-exact-benchmark-optimum)
 
 ## Project Structure
 
@@ -266,7 +226,7 @@ BTP/
 ├── presentation.pdf             # Compiled Beamer slide deck (14 slides, from presentation.tex)
 └── output/
     ├── comprehensive_evaluation_dashboard.png # Full multi-metric evaluation
-    ├── apr_shortcircuit_efficiency.png        # APR zero-compute efficiency
+    ├── apr_shortcircuit_efficiency.png        # constructive admission frequency
     ├── deadline_baselines_pdr_comparison.png   # PDR vs. 5 baselines
     ├── deadline_baselines_energy_comparison.png# Energy vs. 5 baselines
     ├── schedule.json                          # Generated schedule
@@ -276,7 +236,7 @@ BTP/
 ## Core References
 
 - **M. Gairing, B. Monien, A. Woclaw (2007)**: *"A faster combinatorial approximation algorithm for scheduling unrelated parallel machines"*, Theoretical Computer Science, 380(1-2), pp. 87–99. *(Our combinatorial packing solver)*.
-- **J. K. Lenstra, D. B. Shmoys, É. Tardos (1990)**: *"Approximation algorithms for scheduling unrelated parallel machines"*, Mathematical Programming, 46(1-3), pp. 259–271. *(The reference approximation algorithm for our APR bound)*.
+- **J. K. Lenstra, D. B. Shmoys, É. Tardos (1990)**: *"Approximation algorithms for scheduling unrelated parallel machines"*, Mathematical Programming, 46(1-3), pp. 259–271. *(LP-based machine-load approximation)*.
 - **C. N. Potts (1985)**: *"Analysis of a linear programming heuristic for scheduling unrelated parallel machines"*, Discrete Applied Mathematics, 10(2), pp. 155–164. *(Theoretical lower bound formulation)*.
 - **L. Casals, B. Mir, R. Vidal, C. Gomez (2017)**: *"Modeling the Energy Performance of LoRaWAN"*, Sensors, 17(10), 2364. *(Phase 1.5 radio energy model)*.
 - **Semtech**: *"LoRa Modem Designer's Guide"*, AN1200.13, §4.1 (SX1276 ToA closed-form formula).

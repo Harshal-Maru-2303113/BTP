@@ -50,7 +50,7 @@ This folder (`repo_docs/`) contains modular, deep-dive documentation covering th
 ## ⚡ Key Results & Guarantees at a Glance
 
 * **Worst-case bound**: Machine load $\le 2 w^* \le 2 \cdot \text{OPT}$ for the packets of the last Phase 1 run (Gairing–Monien–Woclaw 2007).
-* **Energy**: **5,922.7 mJ** (26.4 mJ/pkt), 12%–26% below the baselines at a higher makespan. Phase 1.5 contributes 0.4%.
-* **Empirical performance**: Load 2,105 ms against OPT in [1,053, 1,240] ms on the standard benchmark, so 1.698× the best known solution. Max-Min reaches 1,323 ms.
+* **Energy**: **5,894.3 mJ** (26.3 mJ/pkt), 12%–26% below the baselines at a higher makespan. Phase 1.5 reduced the initial assignment energy by 19.8%.
+* **Empirical performance**: Load 2,145 ms against exact OPT of 1,238 ms on the standard benchmark, so 1.733× the exact optimum. Max-Min reaches 1,323 ms.
 * **Demodulator limit**: $\Omega(t) \le 8$ simultaneous packets network-wide, enforced with a Segment Tree and re-checked by an event sweep.
 * **Non-preemption**: No two transmissions overlap on any of the 48 logical machines.

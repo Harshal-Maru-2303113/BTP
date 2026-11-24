@@ -190,19 +190,19 @@ h(u) = h(v) + 1
 \end{equation}
 
 \begin{definition}[Helpful Machine and Helpful Path]
-A machine $j \in \mathcal{M}^+$ is a \textbf{helpful machine} if it can reassign its first admissible job $s(j)$ while keeping its remaining load at or above $w+1$:
+A machine $j$ with a live admissible successor is a \textbf{helpful machine} if it can reassign its first admissible job $s(j)$ while keeping its remaining load at or above $w+1$:
 \begin{equation}
 \delta_j(P, \alpha) \ge w + 1 + p_{s(j), j}
 \end{equation}
 A \textbf{helpful path} is an alternating sequence of nodes $v_0, v_1, \dots, v_r$ where even indices $v_{2i} \in \mathcal{M}$ are machines and odd indices $v_{2i+1} \in \mathcal{J}$ are jobs, such that:
 \begin{enumerate}
-    \item $v_0 \in \mathcal{M}^+$ is a helpful machine of minimum height.
+    \item $v_0$ is a helpful machine of minimum height.
     \item Every edge $(v_i, v_{i+1})$ is admissible: $h(v_i) = h(v_{i+1}) + 1$.
     \item For all intermediate machines ($0 < i < r/2$):
     \begin{equation}
     w + 1 \le \delta_{v_{2i}} + p_{s(v_{2i-2}), v_{2i}} - p_{s(v_{2i}), v_{2i}} \le 2w
     \end{equation}
-    \item For the terminal machine $v_r \in \mathcal{M}^-$:
+    \item For the terminal machine $v_r$:
     \begin{equation}
     \delta_{v_r} + p_{s(v_{r-2}), v_r} \le 2w
     \end{equation}
@@ -220,7 +220,7 @@ Reassigning jobs along a helpful path shifts one job from each machine to the ne
 \begin{enumerate}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
     \item Compute height labels $h(v)$ for all $v \in V$ as shortest hop distance to $\mathcal{M}^-$ in $G'_\alpha(w)$ via backward BFS.
     \item \textbf{while} $\mathcal{M}^- \neq \emptyset$ \textbf{and} $\exists j \in \mathcal{M}^+$ with $h(j) < \infty$ \textbf{do}
-    \item \quad Identify helpful machines: $\mathcal{H} \leftarrow \{j \in \mathcal{M}^+ \mid h(j) < \infty, \, \delta_j \ge w + 1 + p_{s(j), j}\}$.
+    \item \quad Identify helpful machines: $\mathcal{H} \leftarrow \{j \in \mathcal{M} \mid 0<h(j) < \infty, \, \delta_j \ge w + 1 + p_{s(j), j}\}$.
     \item \quad \textbf{if} $\mathcal{H} = \emptyset$ \textbf{then} \textbf{break}
     \item \quad Select a helpful machine $v_0 \in \mathcal{H}$ of minimum height.
     \item \quad Construct helpful path induced by $v_0$.
@@ -253,7 +253,7 @@ The outer loop maintains node potentials $\pi(v)$ and iteratively constructs the
 \caption{Unsplittable-Truemper$(\alpha, P, C, w)$}
 \label{alg:truemper}
 \small
-\textbf{Input:} Initial $w$-feasible assignment $\alpha$, matrices $P$ and $C$, parameter $w$\\
+\textbf{Input:} Initial fastest-machine assignment with individual durations at most $w$ $\alpha$, matrices $P$ and $C$, parameter $w$\\
 \textbf{Output:} Final assignment $\beta$, or $\emptyset$ if $\text{OPT}(P) > w$
 \begin{enumerate}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
     \item Initialize potentials: $\pi(v) \leftarrow 0$ for all $v \in \mathcal{M}$; $\pi(i) \leftarrow C_{i, \alpha(i)}$ for all $i \in \mathcal{J}$.
@@ -262,10 +262,8 @@ The outer loop maintains node potentials $\pi(v)$ and iteratively constructs the
     \item \quad Compute shortest distances $d(v)$ from all nodes to sinks $\mathcal{M}^-$ in reversed residual graph via Dijkstra using reduced costs $c_{uv}^\pi$.
     \item \quad \textbf{if} $\forall j \in \mathcal{M}^+: d(j) = \infty$ \textbf{then} \textbf{return} $\emptyset$ \Comment{No path from $\mathcal{M}^+$ to $\mathcal{M}^-$}
     \item \quad Update potentials: $\pi(v) \leftarrow \pi(v) + d(v)$ for all $v \in V$ with $d(v) < \infty$, and $\pi(v) \leftarrow \pi(v) + \max_u \{d(u) \mid d(u) < \infty\}$ otherwise, which keeps reduced costs non-negative.
-    \item \quad Construct admissible graph $G'_\alpha(w)$ containing edges with $c_{uv}^\pi = 0$, restricted to nodes reachable from the minimum-potential machines of $\mathcal{M}^+$.
-    \item \quad $\alpha_{\text{prev}} \leftarrow \alpha$.
+    \item \quad Construct admissible graph $G'_\alpha(w)$ containing edges with $c_{uv}^\pi = 0$, restricted to nodes that can reach a sink and are reachable from the minimum-potential reachable machines of $\mathcal{M}^+$.
     \item \quad $\alpha \leftarrow \text{Unsplittable-Blocking-Flow}(\alpha, G'_\alpha(w), P, w)$.
-    \item \quad \textbf{if} $\alpha = \alpha_{\text{prev}}$ and all $d(j) = 0$ on reachable sources \textbf{then} \textbf{return} $\emptyset$.
     \item \textbf{end while}
     \item \textbf{return} $\alpha$
 \end{enumerate}
@@ -275,7 +273,7 @@ The outer loop maintains node potentials $\pi(v)$ and iteratively constructs the
 \label{thm:lower_bound}
 If Algorithm~\ref{alg:truemper} terminates with $\mathcal{M}^+ \neq \emptyset$ due to the potential ceiling $\max_{j \in \mathcal{M}^+} \pi(j) \ge \log_b(m)$ or because no path connects $\mathcal{M}^+$ to $\mathcal{M}^-$, then no fractional or unsplittable assignment of makespan $\le w$ exists; hence $\text{OPT}(P) \ge w + 1$.
 \end{theorem}
-Our implementation has two further failure exits that this theorem does not cover: blocking flow makes no progress on a zero-distance graph, and an iteration safety cap. We validate them empirically rather than by proof: on 6,000 random instances checked against exhaustive search with reduced-cost checks enabled, $w^* \le \text{OPT}$ and $C_{\max}^{\text{mach}} \le 2\,\text{OPT}$ held in every case.
+The Python blocking-flow routine considers every helpful machine that can still reach a sink in the fixed level graph, including moderately loaded machines. It rebuilds live successor lists after each push. It stops when no overloaded machine can reach a sink. The paper's optimized running time assumes incremental edge lists.
 
 \subsection{Binary Search and 2-Approximation Theorem}
 \begin{theorem}
@@ -338,9 +336,9 @@ f_i &= s_i + p_{ij}
 \end{align}
 If the window $[s_i, f_i)$ contains a time with $\Omega(t) \ge 8$, the tree returns the last such time in $O(\log H)$ and $s_i$ jumps just past it. If no start lets the packet finish by $\min(D_i, H)$, it moves to the machine $j'$ with the earliest feasible finish among those with $p_{ij'} \le w^*$ and $\delta_{j'} + p_{ij'} \le \min(2w^*, H)$. A packet with no such machine is an \emph{offender}. Otherwise the occupancy is updated via $\text{range\_add}(s_i, f_i - 1, +1)$ and $\text{cursor}_j \leftarrow f_i$.
 
-\subsection{Phase 1.5: Energy-Optimal Capacity-Constrained Downshifting}
+\subsection{Phase 1.5: Greedy Energy Capacity-Constrained Downshifting}
 \label{subsec:phase1_5_energy}
-While Phase 1 produces a balanced assignment $\alpha$ satisfying $C_{\max}^{\text{mach}}(\alpha) \le 2 \cdot \text{OPT}(P)$, it optimizes makespan without explicit regard to radio energy. Because energy grows with the Spreading Factor ($E_{i, \text{SF12}} \gg E_{i, \text{SF7}}$), a packet that Phase 1 placed on a higher SF can move down if the machine capacity budget allows it. Phase 1 starts each job on its fastest machine, so it already uses low SFs, and Phase 1.5 has little left to save (0.4\% on our benchmark).
+While Phase 1 produces a balanced assignment $\alpha$ satisfying $C_{\max}^{\text{mach}}(\alpha) \le 2 \cdot \text{OPT}(P)$, it optimizes makespan without explicit regard to radio energy. Because energy grows with the Spreading Factor ($E_{i, \text{SF12}} \gg E_{i, \text{SF7}}$), a packet that Phase 1 placed on a higher SF can move down if the machine capacity budget allows it. Phase 1 can move jobs to higher SFs while balancing load. Phase 1.5 then reduces energy (19.8\% on our benchmark).
 
 We formulate the post-Phase 1 energy optimization problem as follows:
 \begin{align}
@@ -391,8 +389,8 @@ The complete end-to-end scheduling framework is formalized in Algorithm~\ref{alg
     \item \quad\quad $\mathcal{J}_{\text{drop}} \leftarrow \mathcal{J}_{\text{drop}} \cup \{J^*\}$, $\mathcal{J}_{\text{cand}} \leftarrow \mathcal{J}_{\text{cand}} \setminus \{J^*\}$.
     \item \quad\quad \textbf{continue} \Comment{Restart Phase 1 with reduced candidate set}
     \item \quad \textbf{end if}
-    \item \quad \textbf{// Phase 1.5: Energy-Optimal Capacity-Constrained Downshifting}
-    \item \quad $\alpha \leftarrow \text{Energy-Optimal-Downshift}(\mathcal{J}_{\text{cand}}, \mathcal{M}, P, E, \alpha, w^*, H)$.
+    \item \quad \textbf{// Phase 1.5: Greedy Energy Capacity-Constrained Downshifting}
+    \item \quad $\alpha \leftarrow \text{Greedy Energy-Downshift}(\mathcal{J}_{\text{cand}}, \mathcal{M}, P, E, \alpha, w^*, H)$.
     \item \quad \textbf{// Phase 2: Chronological EDF Placement with Segment Tree Demodulation Tracking}
     \item \quad \textbf{while} $\mathcal{J}_{\text{cand}} \neq \emptyset$ \textbf{do}
     \item \quad\quad Initialize lazy Segment Tree over $[0, H]$ and channel cursors $\text{cursor}_j \leftarrow 0$.
@@ -443,67 +441,14 @@ In real-world LoRaWAN deployments, traffic is inherently periodic and runs indef
     ensuring that deferred packets do not unfairly preempt newly arriving critical real-time alerts or artificially distort deadline-monotonic queue discipline.
 \end{enumerate}
 
-\subsection{Incremental Per-Cycle Scheduling with A Priori Ratio (APR) Schedulability}
-\label{subsec:apr_scheduling_loop}
+\subsection{Constructive admission within a frame}
+For each trial set let $a_i=\min_j p_{ij}$ and $L=\max(\max_i a_i,\lceil\sum_i a_i/m\rceil)$. Every assignment spends at least $a_i$ on packet $i$, so $L\leq\mathrm{OPT}$ for the machine-load objective.
 
-To minimize computational overhead on low-power embedded gateway controllers while guaranteeing real-time deadlines, the cyclic executive incorporates an incremental admittance loop driven by an \textbf{A Priori Schedulability Ratio (APR)} check. 
+The fast path processes packets in deadline order. It chooses a finite machine option with duration at most $L$ and resulting load at most $2L$. The start is the latest of release, machine availability and earliest receiver availability. The finish must fit both the packet deadline and the frame. With energy enabled, the first preference among eligible placements is lower modeled energy. The scheduler keeps the complete placement as the admission witness.
 
-For each minor cycle $k \in \{0, \dots, K-1\}$ of duration $\tau_k$, the dispatch sequence executes as follows:
-\begin{enumerate}
-    \item \textbf{Candidate Queue Assembly:} Assemble the active candidate message set $\mathcal{M}^{(k)} = \mathcal{P}_{\text{pending}}^{(k)} \cup \mathcal{A}_{\text{new}}^{(k)}$, comprising unexpired carried-over packets from cycle $k-1$ and newly released arrivals.
-    \item \textbf{Deadline Ordering:} Sort $\mathcal{M}^{(k)}$ in ascending order of local deadlines: $(D_i - t_k, -\Pi_i, \text{id}_i)$.
-    \item \textbf{Incremental Message Admittance Loop:} Initialize the scheduled set $\mathcal{S}_{\text{done}} \leftarrow \emptyset$. For each packet $J_i \in \mathcal{M}^{(k)}$:
-    \begin{enumerate}
-        \item Form the trial candidate set $\mathcal{C} = \mathcal{S}_{\text{done}} \cup \{J_i\}$.
-        \item \textbf{A Priori Ratio (APR) Evaluation:} Compute the analytical upper bound $UB(\mathcal{C})$ on the trial set. If the APR certificate guarantees feasibility:
-        \begin{equation}
-        \frac{UB(\mathcal{C})}{\tau_k} \le 1.0 \quad \text{and} \quad \forall d \in \{D_j : J_j \in \mathcal{C}\}, \; UB(\mathcal{C}_{\le d}) \le d
-        \end{equation}
-        then \textbf{admit $J_i$ directly to $\mathcal{S}_{\text{done}}$ without simulating the packing algorithm}, and proceed immediately to the next packet.
-        \item \textbf{Combinatorial Packing Fallback:} If the analytical bound does not guarantee feasibility ($UB(\mathcal{C}) > \tau_k$), execute the full combinatorial packing algorithm $\mathcal{A}_{\text{pack}}(\mathcal{C}, \tau_k)$ (Algorithm~\ref{alg:lorawan_scheduler}).
-        \begin{itemize}
-            \item If the packing algorithm successfully packs all packets in $\mathcal{C}$ with zero drops, admit $J_i$ to $\mathcal{S}_{\text{done}}$.
-            \item If the packing algorithm fails to schedule $J_i$:
-            \begin{itemize}
-                \item If the packet's deadline expires before or at the end of the current minor cycle ($D_i \le t_{k+1}$), \textbf{report an unrecoverable deadline failure} and drop the packet.
-                \item Otherwise ($D_i > t_{k+1}$), insert $J_i$ into the pending carryover buffer $\mathcal{P}_{\text{pending}}^{(k+1)}$ for minor cycle $k+1$ with \textbf{no priority enhancement} ($\Pi'_i = \Pi_i$), and advance to the next packet.
-            \end{itemize}
-        \end{itemize}
-    \end{enumerate}
-\end{enumerate}
+Inductively each appended interval respects its time window and starts after the previous use of both resources. Each receiver lane serves one packet at a time, so occupancy stays within the configured limit. The load check gives $C_{\max}^{\mathrm{mach}}\leq 2L\leq 2\mathrm{OPT}$ on this trial set. When construction fails, the scheduler tries the full packing algorithm and retains the previous successful schedule if the new candidate is deferred or dropped.
 
-\subsection{Theoretical Foundation of the APR Schedulability Certificate}
-\label{subsec:apr_theory}
-
-The analytical foundation of the APR certificate rests upon classical approximation algorithms for scheduling unrelated parallel machines ($R \parallel C_{\max}$), established by \textbf{Lenstra, Shmoys, and Tardos (1990)}~\cite{lenstra1990approximation} and \textbf{Potts (1985)}~\cite{potts1985analysis}.
-
-In unrelated machine scheduling, finding the optimal makespan $\text{OPT}$ is strongly NP-hard. Lenstra, Shmoys, and Tardos formulated a parametric linear programming relaxation $\text{LP}(T)$:
-\begin{align}
-\sum_{j \in \mathcal{M}} x_{ij} &= 1 \quad \forall i \in \mathcal{C} \\
-\sum_{i: p_{ij} \le T} x_{ij} p_{ij} &\le T \quad \forall j \in \mathcal{M} \\
-x_{ij} &\ge 0 \quad (\text{with } x_{ij} = 0 \text{ if } p_{ij} > T)
-\end{align}
-The optimal fractional value of this relaxation yields a lower bound $\text{OPT}_{\text{LP}} \le \text{OPT}$. In closed form, Potts~\cite{potts1985analysis} and Lenstra et al.~\cite{lenstra1990approximation} proved that any valid schedule cannot complete earlier than:
-\begin{equation}
-LB_{\text{LST}} = \max\left( \max_{i \in \mathcal{C}} \min_{j \in \mathcal{M}} p_{ij}, \; \left\lceil \frac{1}{m} \sum_{i \in \mathcal{C}} \min_{j \in \mathcal{M}} p_{ij} \right\rceil \right) \le \text{OPT}
-\end{equation}
-Incorporating the LoRaWAN physical gateway concurrency limit ($N_{\text{demod}}^{\max} \le 8$ simultaneous packets network-wide), the aggregate workload lower bound is:
-\begin{equation}
-LB_{\text{demod}} = \frac{1}{N_{\text{demod}}^{\max}} \sum_{i \in \mathcal{C}} \min_{j \in \mathcal{M}} p_{ij}
-\end{equation}
-The global reference lower bound is therefore $\text{OPT}_{\text{LB}} = \max(LB_{\text{LST}}, LB_{\text{demod}})$.
-
-LST~\cite{lenstra1990approximation} showed that rounding the extreme point of $\text{LP}(T)$ yields an integral schedule of makespan at most $T + p_{\max} \le 2 \cdot \text{OPT}$. Gairing, Monien, and Woclaw (2007)~\cite{gairing2007faster} replaced the continuous LP solver with combinatorial network flows (Truemper cycle-canceling + unsplittable blocking flows), achieving the exact same 2-approximation guarantee. Hence, the worst-case upper bound on what our combinatorial packing algorithm will achieve is:
-\begin{equation}
-UB(\mathcal{C}) = \max\left( 2 \cdot \text{OPT}_{\text{LB}}, \; LB_{\text{demod}} \right)
-\end{equation}
-
-\begin{theorem}[Zero-Simulation Admittance Soundness]
-If $UB(\mathcal{C}) \le \tau_k$ and for all prefix deadlines $d \in \{D_j\}$, $UB(\mathcal{C}_{\le d}) \le d$, then the combinatorial packing algorithm is mathematically guaranteed to schedule all packets in $\mathcal{C}$ within duration $\tau_k$ without violating any deadline.
-\end{theorem}
-\begin{proof}
-By Theorem~\ref{thm:overall_2approx}, the combinatorial packing algorithm produces a schedule with $C_{\max} \le 2 \cdot \text{OPT}_{\text{LB}} \le UB(\mathcal{C})$. By transitivity, if $UB(\mathcal{C}) \le \tau_k$, then $C_{\max} \le \tau_k$. Because the analytical upper bound strictly dominates the makespan of the schedule that the algorithm would construct, executing the combinatorial flow simulation is redundant. The candidate packet $J_i$ is guaranteed to be feasible, proving the correctness of zero-simulation admittance.
-\end{proof}
+Three packets of 4 ms restricted to one of three machines illustrate the error in the former rule. With release zero, deadline and frame length 10 ms, and three receivers, $L=4$ ms. The former test accepted because $2L=8$ ms, although the only usable machine needs 12 ms. Gairing et al., Theorem 3.4, bounds assignment load against the optimum. It supplies no deadline admission test.
 
 \begin{theorem}[Preservation of the 2-Approximation Guarantee and RF Invariants under Homogeneous and Heterogeneous Cyclic Scheduling]
 \label{thm:cyclic_guarantee}
@@ -523,7 +468,7 @@ For any minor frame $k \in \{0, \dots, K-1\}$ of duration $\tau_k$ with candidat
 \end{theorem}
 
 \begin{proof}
-In each minor frame $k$, candidate packets $\mathcal{J}^{(k)}$ are assigned via Algorithm~\ref{alg:lorawan_scheduler} over the local horizon $\tau_k$. By Theorem~\ref{thm:overall_2approx}, Phase 1 produces an assignment with load bounded by $2 w_k^* \le 2 \cdot \text{OPT}_k$. By Theorem~\ref{thm:energy_preserves_bound}, Phase 1.5 keeps every machine load at most $2 w_k^*$, and the Phase 2 repair and packet drops cannot raise it above that value. Because all transmissions assigned to frame $k$ terminate before $t_{k+1}$, no RF transmission overlaps or demodulation spillover can occur across frame boundaries. Thus, global physical constraints and the 2-approximation makespan bound are preserved across all frames, whether durations $\tau_k$ are uniform or variable.
+A frame dispatched from the constructive test satisfies the bound directly by the load check above, with $w_k^*=L$ for its admitted set. In a frame dispatched from full packing, candidate packets $\mathcal{J}^{(k)}$ are assigned via Algorithm~\ref{alg:lorawan_scheduler} over the local horizon $\tau_k$. By Theorem~\ref{thm:overall_2approx}, Phase 1 produces an assignment with load bounded by $2 w_k^* \le 2 \cdot \text{OPT}_k$. By Theorem~\ref{thm:energy_preserves_bound}, Phase 1.5 keeps every machine load at most $2 w_k^*$, and the Phase 2 repair and packet drops cannot raise it above that value. Because all transmissions assigned to frame $k$ terminate before $t_{k+1}$, no RF transmission overlaps or demodulation spillover can occur across frame boundaries. Thus, global physical constraints and the 2-approximation makespan bound are preserved across all frames, whether durations $\tau_k$ are uniform or variable.
 \end{proof}
 
 \section{A Proven Lower Bound on the Optimal Makespan}
@@ -544,150 +489,18 @@ $\sum_i a_i = \sum_{i,j} x_{ij} a_i \le \sum_j r_j \sum_i x_{ij} p_{ij} \le L \s
 \end{proof}
 Because $r_j \le 1$, the third term is at least the average bound $\lceil \sum_i a_i / m \rceil$. If this bound exceeds $H$, some packet must be dropped. If it does not, nothing is proven: deadlines and the demodulation limit still require the scheduler. In particular, a workload of 100 packets released at $t=0$ with 100~ms deadlines has a low load bound, yet the scheduler drops most of them. Our implementation therefore reports only ``infeasible'' or ``undecided''.
 
-On our benchmark ($n = 224$, $m = 48$, $H = 100{,}000$~ms) the bound is $1{,}048$~ms, and $w^* = 1{,}053$~ms.
+A further bound groups jobs with the same eligible set $S$. Their total minimum airtime divided by $|S|$ is a lower bound. The largest rounded group bound on the default matrix is 1237 ms.
 
-\section{Time Complexity Analysis of the Complete Framework}
-\label{sec:time_complexity}
+\section{Implementation cost}
+The published inner-loop bound uses incremental edge lists. Our Python implementation rebuilds the live level graph after each push. With $S=n+m+A$, at most $m$ phases and at most $A$ edge-consuming pushes per phase give a conservative $O(mS^2\log(2+S))$ inner-loop bound, counting arithmetic operations. Dense matrix scans cost $O(nm)$. Phase 1 performs $O(m\log(2+m))$ outer iterations per threshold and $O(\log(2+\sum_i a_i))$ threshold probes. Each drop can trigger a retry.
 
-In this section, we present a comprehensive, rigorous time complexity derivation for the entire LoRaWAN Hypercycle Scheduling framework. We analyze each algorithmic phase individually and derive the overall system asymptotic bound.
-
-\subsection{Phase-by-Phase Computational Complexity}
-
-\subsubsection{Matrix Initialization and Input Generation}
-Computing the Time-on-Air matrix $P$ requires evaluating the Semtech SX1276 closed-form airtime equation for each packet $J_i \in \mathcal{J}$ across all $m = N_{\text{ch}} \times N_{\text{sf}}$ communication resources. With $n = |\mathcal{J}|$ packets and $m$ machines, this initial evaluation requires:
-\begin{equation}
-T_{\text{init}} = \mathcal{O}(n \cdot m)
-\end{equation}
-For our standard deployment ($n = 224, m = 48$), this step is negligible compared with Phase 1.
-
-\subsubsection{Phase 1: Combinatorial 2-Approximation Makespan Minimization}
-Phase 1 searches for the critical candidate makespan $w^*$ using binary search, executing Algorithm~\ref{alg:truemper} ($\text{Unsplittable-Truemper}$) at each step:
-\begin{enumerate}
-    \item \textbf{Binary Search Bounds:} The search interval is bounded by:
-    \begin{equation}
-    w_{\min} = \max\left(\max_{i \in \mathcal{J}} \min_{j \in \mathcal{M}} p_{ij}, \left\lceil \frac{\sum_i \min_j p_{ij}}{m} \right\rceil\right), \quad w_{\max} = \sum_i \min_j p_{ij}
-    \end{equation}
-    The number of binary search iterations is strictly bounded by:
-    \begin{equation}
-    K_{\text{bs}} = \mathcal{O}\left(\log(w_{\max} - w_{\min})\right)
-    \end{equation}
-    On our benchmark, $w_{\max} - w_{\min} \approx 14{,}000\text{ ms}$, so $K_{\text{bs}} \le 14$ iterations.
-
-    \item \textbf{Potential Ceiling and Outer Iterations:} The node potentials $\pi(v)$ are bounded above by $\log_b(m)$, where $b = 1 + 1/m$. Because:
-    \begin{equation}
-    \log_b(m) = \frac{\ln m}{\ln(1 + 1/m)} \le m \ln m
-    \end{equation}
-    and all edge costs $c_{ij}$ are integers, so potentials rise in integer steps, the outer `while' loop of Algorithm~\ref{alg:truemper} executes at most:
-    \begin{equation}
-    K_{\text{outer}} = \mathcal{O}(m \log m) \quad \text{iterations}
-    \end{equation}
-
-    \item \textbf{Dijkstra Shortest Path Computation:} In each outer iteration, Dijkstra's algorithm computes shortest paths on the reversed residual graph $G_\alpha(w) = (V, E_\alpha(w))$, where $|V| = n + m$ and $|E_\alpha(w)| \le A + n \le 2A$. Using a binary heap / priority queue implementation:
-    \begin{equation}
-    T_{\text{dijkstra}} = \mathcal{O}\left(|E| \log |V|\right) = \mathcal{O}\left(A \log(n + m)\right)
-    \end{equation}
-    (With a Fibonacci heap, this reduces to $\mathcal{O}(A + (n + m) \log(n + m))$.)
-
-    \item \textbf{Inner Loop (Algorithm~\ref{alg:ubf} Unsplittable-Blocking-Flow):}
-    By Theorem~\ref{thm:ubf_complexity}, the inner loop performs at most $m$ phases of job pushes. Each phase executes a backward Breadth-First Search (BFS) over the zero-reduced-cost admissible graph $G'_\alpha(w)$ in time proportional to the number of admissible edges, $\mathcal{O}(A)$. Thus, the inner loop terminates in:
-    \begin{equation}
-    T_{\text{ubf}} = \mathcal{O}(m A)
-    \end{equation}
-\end{enumerate}
-
-Combining Dijkstra and the inner blocking flow per outer iteration yields $\mathcal{O}(mA + A \log(n+m))$, which is $\mathcal{O}(mA)$ when $\log n = \mathcal{O}(m)$. Multiplying by the potential ceiling bound $K_{\text{outer}} = \mathcal{O}(m \log m)$, each call to $\text{Unsplittable-Truemper}$ runs in:
-\begin{equation}
-T_{\text{truemper}} = \mathcal{O}(m^2 A \log m)
-\end{equation}
-Incorporating binary search, the total time complexity of Phase 1 is:
-\begin{equation}
-\label{eq:phase1_complexity}
-T_{\text{Phase 1}} = \mathcal{O}\Big(m^2 A \log m \log(w_{\max} - w_{\min})\Big)
-\end{equation}
-Since $A \le n \cdot m$, for a fixed gateway hardware architecture ($m = 48$ machines), the bound for Phase 1 grows as $n \log(w_{\max} - w_{\min})$, where the logarithm also grows with $n$:
-\begin{equation}
-T_{\text{Phase 1}} = \mathcal{O}\Big(n \cdot m^3 \log m \log(w_{\max} - w_{\min})\Big)
-\end{equation}
-
-\subsubsection{Phase 2: Chronological EDF Placement with Segment Tree Tracking}
-Phase 2 builds the timeline under the demodulation limit:
-\begin{enumerate}
-    \item \textbf{Tree setup:} Allocating the Segment Tree over $[0, H)$ takes $\mathcal{O}(H)$ once per pass.
-    \item \textbf{Job selection:} Each machine picks its next job by scanning its pending list, which is $\mathcal{O}(n^2)$ in total in the worst case.
-    \item \textbf{Multi-machine progression:} The min-heap costs $\mathcal{O}(n \log m)$ in total.
-    \item \textbf{Demodulation occupancy:} A placement without congestion costs $\mathcal{O}(\log H)$. Under congestion, each jump passes one saturated point and at most $\mathcal{O}(n)$ intervals can saturate a window, so one machine costs $\mathcal{O}(n \log H)$ and a repair over all machines costs $\mathcal{O}(m n \log H)$.
-\end{enumerate}
-Thus one pass of Phase 2 has worst-case time complexity:
-\begin{equation}
-\label{eq:phase2_complexity}
-T_{\text{Phase 2}}^{\text{pass}} = \mathcal{O}\Big(H + n^2 + n \log m + m n^2 \log H\Big)
-\end{equation}
-Without congestion or repairs, the last term becomes $\mathcal{O}(n \log H)$.
-
-\subsubsection{Phase 3: Priority-Conscious Drop Resolution Loop}
-When a packet fits on no machine, one packet is dropped:
-\begin{enumerate}
-    \item \textbf{Drop Selection:} Comparing each offender with the scheduled packets takes $\mathcal{O}(|\mathcal{V}| \cdot n)$.
-    \item \textbf{Phase 2 Pruning without Phase 1 Re-run:} The dropped packet is removed from $\mathcal{J}_{\text{cand}}$ and from $\alpha$, then Phase 2 is re-executed without re-running Phase 1.
-    \item Across $k_{\text{drop}} \le n$ drops, this costs $k_{\text{drop}}$ times one Phase 2 pass, plus the selection above.
-    \item \textbf{Makespan Infeasibility ($M_{\text{span}} > H$):} If the machine load makespan exceeds $H$, Phase 1 is re-run with one packet removed. On our benchmark $M_{\text{span}} = 2{,}105\text{ ms} \ll H$, so Phase 1 runs once.
-\end{enumerate}
-
-\subsection{Overall System Time Complexity}
-
-\begin{theorem}[Overall Time Complexity of the Framework]
-\label{thm:overall_complexity}
-The complete LoRaWAN Hypercycle Scheduling framework (Algorithm~\ref{alg:lorawan_scheduler}) operates within the following asymptotic upper bounds:
-\begin{enumerate}
-    \item \textbf{Worst-Case Upper Bound:} With $k_{\text{phase1}} \le n$ Phase 1 runs and $k_{\text{drop}} \le n$ drops:
-    \begin{equation}
-    \mathcal{O}\Big(k_{\text{phase1}} \cdot m^2 A \log m \log(w_{\max} - w_{\min}) + (k_{\text{drop}} + 1) \cdot T_{\text{Phase 2}}^{\text{pass}}\Big)
-    \end{equation}
-    \item \textbf{Standard Operational Bound:} When $M_{\text{span}} \le H$, Phase 1 executes once:
-    \begin{equation}
-    \label{eq:total_practical_complexity}
-    \mathbf{T_{\text{total}}} = \mathcal{O}\Big(m^2 A \log m \log(w_{\max} - w_{\min}) + (k_{\text{drop}} + 1) \cdot T_{\text{Phase 2}}^{\text{pass}}\Big)
-    \end{equation}
-    \item \textbf{Hardware-Fixed Bound:} With $m = 48$ constant and $A \le n \cdot m$:
-    \begin{equation}
-    \mathbf{T_{\text{total}}} = \mathcal{O}\Big(n \log(w_{\max} - w_{\min}) + (k_{\text{drop}} + 1)(H + n^2 \log H)\Big)
-    \end{equation}
-\end{enumerate}
-\end{theorem}
-
-These are worst-case bounds. Our Python implementation of Phase 1 measured $0.24$~s at $n = 132$, $0.57$~s at $n = 224$, $1.9$~s at $n = 481$, $7.2$~s at $n = 875$ and $22$~s at $n = 1{,}670$, which grows faster than linearly (a log-log slope of about 1.7).
-
-\begin{table}[!ht]
-\centering
-\caption{Detailed Computational Complexity Breakdown by Component}
-\label{tab:complexity_breakdown}
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{l l l c}
-\toprule
-\textbf{Component / Phase} & \textbf{Primary Data Structure} & \textbf{Dominant Operation} & \textbf{Asymptotic Time Complexity} \\
-\midrule
-\textbf{Input Generation} & 2D Float/Int Matrix & SX1276 Airtime Formula & $\mathcal{O}(n \cdot m)$ \\
-\textbf{Dijkstra Shortest Path} & Min-Priority Queue (Heap) & Distance Updates & $\mathcal{O}(A \log(n + m))$ \\
-\textbf{Inner Blocking Flow} & Level Graph + BFS Queue & Admissible Augmentations & $\mathcal{O}(m \cdot A)$ \\
-\textbf{Outer Truemper Loop} & Residual Bipartite Graph & Potential Adjustments & $\mathcal{O}(m^2 A \log m)$ \\
-\textbf{Phase 1 Makespan Opt.} & Binary Search Interval & Unsplittable-Truemper & $\mathcal{O}(m^2 A \log m \log(w_{\max} - w_{\min}))$ \\
-\textbf{Per-Machine EDF Selection} & Pending List Scan & Deadline Ordering & $\mathcal{O}(n^2)$ worst case \\
-\textbf{Demodulation Tracking} & Lazy Segment Tree & Range-Max / Jump / Add & $\mathcal{O}(m n^2 \log H)$ worst case \\
-\textbf{Channel Heap Engine} & Min-Heap of Channels & Event Cursor Progression & $\mathcal{O}(n \log m)$ \\
-\textbf{Phase 2 Placement Pass} & Segment Tree + Min-Heap & Chronological Simulation & $\mathcal{O}(H + n^2 + m n^2 \log H)$ \\
-\textbf{Phase 3 Drop Resolution} & Offender Scan & Prune \& Re-simulate & $k_{\text{drop}} \cdot T_{\text{Phase 2}}^{\text{pass}}$ \\
-\midrule
-\textbf{Complete System Total} & \textbf{Hybrid Pipeline} & \textbf{End-to-End Execution} & $\mathcal{O}\Big(m^2 A \log m \log \Delta_w + (k_{\text{drop}}+1) T_{\text{Phase 2}}^{\text{pass}}\Big)$ \\
-\bottomrule
-\end{tabular}%
-}
-\end{table}
+For $q$ candidates the constructive admission test costs $O(q\log(2+q)+qm)$, including deadline sorting and scanning resources. Each frame tests successive trial sets. Wall-clock cost also reflects unsuccessful trials that invoke full packing.
 
 \section{Experimental Performance and Empirical Validation}
 \label{sec:experiments}
 
 \subsection{Benchmark Configuration and Methodology}
-The framework was evaluated on an EU868 LoRaWAN network featuring:
+We simulated an EU868-style LoRaWAN uplink with the following parameters. The airtime-to-period eligibility filter models a per-device average duty budget. RF interference, link losses, clock error and time-off enforcement across successive transmissions require separate evaluation. Packet delivery ratio here denotes the fraction scheduled by deadline.
 \begin{itemize}
     \item $N_{\text{ch}} = 8$ carrier frequencies ($868.1$ to $868.5\text{ MHz}$, plus 5 additional channels).
     \item $N_{\text{sf}} = 6$ quasi-orthogonal spreading factors ($\text{SF}_7$ to $\text{SF}_{12}$).
@@ -699,20 +512,17 @@ The framework was evaluated on an EU868 LoRaWAN network featuring:
 \end{itemize}
 
 \subsection{Approximation Ratio Against the Optimum}
-The guarantee $C_{\max}^{\text{mach}}(\alpha) \le 2 w^* \le 2\,\text{OPT}$ refers to $\text{OPT}$ of the packets in the last Phase 1 run. On all $n = 224$ packets, $w^* = 1{,}053$~ms and the machine load is $2{,}105$~ms. This gives $2{,}105 / 1{,}053 = 1.999$ against the lower bound on $\text{OPT}$.
+The guarantee $C_{\max}^{\text{mach}}(\alpha) \le 2 w^* \le 2\,\text{OPT}$ refers to $\text{OPT}$ of the packets in the last Phase 1 run. On all $n = 224$ packets, $w^* = 1{,}075$~ms and the machine load is $2{,}145$~ms. This gives $2{,}145 / 1{,}075 = 1.995$ against the lower bound on $\text{OPT}$.
 
-An ILP solver (HiGHS) found an assignment with makespan $1{,}240$~ms but did not prove it optimal within 60~s, so $\text{OPT} \in [1{,}053, 1{,}240]$. Against this best known value the ratio is $2{,}105 / 1{,}240 = 1.698$.
+\paragraph{Exact certificate on the default matrix.}
+Only eight SF7 machines can process 60, 20, 20 and 25 jobs of durations 62, 72, 88 and 119 ms respectively. These jobs require 9895 ms. With capacity 1237 per machine their loads must be seven copies of 1237 and one of 1236. Enumerating the nonnegative solutions to $62a+72b+88c+119d=t$ gives $a\le5$ at $t=1237$ and $a\le10$ at $t=1236$. This permits only 45 of the required 60 shortest jobs. Thus $\mathrm{OPT}\ge1238$.
+
+A matching assignment uses the highest eligible SF for every packet. The SF7 count vectors in the airtime order above are $(0,0,10,3)$, $(0,2,7,4)$, three copies of $(7,0,1,6)$ and three of $(13,6,0,0)$. At SF8 the airtimes are $(165,134,114)$ and the vectors are $(5,1,2)$, two copies of $(3,4,1)$, $(2,4,3)$ and four of $(3,3,2)$. For each higher SF, assign packets longest first to the least-loaded channel. The peaks at SF9 through SF12 are 576, 1195, 988 and 0 ms. All 224 jobs fit at 1238 ms. The measured assignment ratio is therefore $2145/1238=1.733$ to three decimals.
 
 The bound does not extend to the subset that survives dropping. Dropping packets can lower $\text{OPT}$ below $w^*$, so the load need not stay within $2\,\text{OPT}$ of the scheduled subset alone.
 
 \subsection{Comparison with Heuristic Baselines and Energy-Makespan Trade-off}
-Table~\ref{tab:energy_comparison} compares the algorithms on all $n = 224$ packets. The classical heuristics achieve a lower makespan than our algorithm on this benign random instance: Max-Min reaches $1{,}323$~ms against our $2{,}105$~ms. However, this empirical difference reveals a fundamental design trade-off that decisively favors our framework in real-world LoRaWAN deployments:
-
-\begin{enumerate}
-    \item \textbf{Fleet Battery Energy Savings (The True IoT Bottleneck):} In battery-operated LPWAN networks, end nodes are deployed for 5--10 years without maintenance. As shown in Table~\ref{tab:energy_comparison}, greedy heuristics achieve lower makespans by greedily offloading packets to higher Spreading Factors ($\text{SF}_{10}$--$\text{SF}_{12}$). However, transmitting on $\text{SF}_{12}$ consumes up to $24\times$ more radio energy per packet than $\text{SF}_7$. Consequently, Greedy Least-Loaded consumes \textbf{25.9\% more battery energy} ($7{,}458.1\text{ mJ}$ vs. $5{,}922.7\text{ mJ}$) across the network. A makespan reduction of $0.8\text{ s}$ inside a $100\text{-second}$ hypercycle yields zero utility to end users, whereas saving 26\% of battery energy extends device operational lifetimes by multiple years.
-    
-    \item \textbf{Provable Worst-Case Guarantees vs. Heuristic Catastrophes:} On unrelated parallel machines ($R \parallel C_{\max}$), greedy heuristics possess \textbf{no performance guarantees}---their worst-case approximation ratio is mathematically unbounded ($\infty$). Under correlated emergency bursts (e.g., synchronized flood or fire alarms), greedy heuristics make irreversible early choices that cascade into severe bottlenecks. In contrast, our framework provides an ironclad mathematical guarantee (Theorem~\ref{thm:overall_2approx}) that under \emph{any} arbitrary or adversarial traffic burst, $C_{\max} \le 2 \cdot \text{OPT}$.
-\end{enumerate}
+Table~\ref{tab:energy_comparison} compares the algorithms on all $n = 224$ packets. The classical heuristics achieve a lower makespan than our algorithm on this benign random instance: Max-Min reaches $1{,}323$~ms against our $2{,}145$~ms.
 
 \subsection{Evaluation Against Five Physical Deadline-Constrained Baselines}
 \label{subsec:deadline_baselines_eval}
@@ -737,14 +547,14 @@ All five baselines strictly enforce identical physical invariants: packet releas
 \toprule
 \textbf{Scheduling Algorithm} & \textbf{PDR (\%)} & \textbf{Sched / Total} & \textbf{Makespan (ms)} & \textbf{Energy (mJ)} & \textbf{Runtime (s)} \\
 \midrule
-\textbf{Ours (Cyclic APR-Packing)} & \textbf{100.0\%} & \textbf{224 / 224} & \textbf{90,176} & \textbf{5,944.3} & \textbf{0.1041} \\
-First-Fit (FF-Deadline) & 100.0\% & 224 / 224 & 90,692 & 5,819.6 & 0.0046 \\
-Earliest Deadline First (EDF) & 100.0\% & 224 / 224 & 90,150 & 5,819.6 & 0.0199 \\
-Largest Time First (LTF / LPT) & 100.0\% & 224 / 224 & 90,124 & 5,819.6 & 0.0141 \\
-Shortest Time First (STF / SPT) & 100.0\% & 224 / 224 & 90,150 & 5,819.6 & 0.0168 \\
-Smallest SF First (SF-Greedy) & 100.0\% & 224 / 224 & 90,692 & 5,819.6 & 0.0042 \\
+\textbf{Ours (Cyclic APR-Packing)} & \textbf{100.0\%} & \textbf{224 / 224} & \textbf{90,124} & \textbf{5,893.6} & 1.1324 \\
+First-Fit (FF-Deadline) & 100.0\% & 224 / 224 & 90,692 & 5,819.6 & 0.0051 \\
+Earliest Deadline First (EDF) & 100.0\% & 224 / 224 & 90,150 & 5,819.6 & 0.0197 \\
+Largest Time First (LTF / LPT) & 100.0\% & 224 / 224 & 90,124 & 5,819.6 & 0.0156 \\
+Shortest Time First (STF / SPT) & 100.0\% & 224 / 224 & 90,150 & 5,819.6 & 0.0163 \\
+Smallest SF First (SF-Greedy) & 100.0\% & 224 / 224 & 90,692 & 5,819.6 & 0.0040 \\
 \midrule
-\multicolumn{6}{l}{\textbf{APR Short-Circuit Efficiency:} 224 / 224 packets certified via analytical bound ($0$ packing runs required).} \\
+\multicolumn{6}{l}{\textbf{APR Short-Circuit Efficiency:} 152 constructive admissions and 72 full packing trials.} \\
 \bottomrule
 \end{tabular}%
 }
@@ -753,11 +563,32 @@ Smallest SF First (SF-Greedy) & 100.0\% & 224 / 224 & 90,692 & 5,819.6 & 0.0042 
 \begin{figure}[!ht]
 \centering
 \includegraphics[width=0.95\columnwidth]{output/comprehensive_evaluation_dashboard.png}
-\caption{Comprehensive evaluation dashboard comparing Ours against the five deadline-constrained baselines across traffic loads (20 to 120 devices, $n=108$ to $567$ packets): (a) Packet Delivery Ratio (PDR), (b) Total radio energy consumption, (c) Scheduling runtime, and (d) APR bound certification efficiency.}
+\caption{Comprehensive evaluation dashboard comparing Ours against the five deadline-constrained baselines across traffic loads (20 to 120 devices, $n=108$ to $567$ packets): (a) Packet Delivery Ratio (PDR), (b) Total radio energy consumption, (c) Scheduling runtime, and (d) constructive admission frequency.}
 \label{fig:dashboard}
 \end{figure}
 
-As shown in Table~\ref{tab:deadline_baselines} and Figure~\ref{fig:dashboard}, under normal periodic traffic, our cyclic scheduler achieves 100\% Packet Delivery Ratio. Crucially, the \textbf{APR ratio successfully certified 100\% of candidate packets without requiring a single execution of the combinatorial packing solver} (224 short-circuits, 0 simulations). On an embedded gateway microcontroller, this allows real-time packet admittance with negligible CPU overhead ($O(1)$ arithmetic check), invoking the heavy combinatorial flow solver strictly as an emergency safety net when high congestion occurs.
+The periodic instance delivered all 224 packets. With the tight-deadline workload at the same device count, both the cyclic scheduler and EDF delivered 136 of 224 packets with modeled energy of 3298.8 mJ. These are software simulations.
+
+\subsection{Ten-thousand-packet stress comparison}
+We compared 1000 devices transmitting ten times each using the same releases, deadlines, airtime matrices and energy model for every scheduler. Three seeds (17, 42 and 73) independently generated device attributes. About one fifth of devices had priority 10 and the rest priority 1. Five scenarios varied synchronization, deadlines, channel count, concurrent receivers, payload size and minimum eligible SF. The cyclic scheduler observed frame boundaries while the baselines could plan over the full horizon. We added priority-aware EDF to distinguish the value of a priority tie-break from the value of packing. Runtime below is process CPU time for constructing a full schedule on the benchmark host.
+
+\begin{table}[ht]
+\centering
+\caption{Grouped alarms, 10000 offered packets. Each column gives the median across the three traffic seeds.}
+\begin{tabular}{lrrr}
+\toprule
+Scheduler & On time & Critical on time & CPU seconds \\
+\midrule
+Cyclic & 4800 & 96.02\% & 5.50 \\
+EDF & 4850 & 47.62\% & 0.99 \\
+Priority-aware EDF & 4860 & 94.76\% & 0.96 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Relative to priority-aware EDF on the same alarm trace, cyclic packing admitted 30, 10 and 40 extra critical packets on the three seeds while scheduling 80, 50 and 60 fewer packets overall. If an ordinary admission is worth one unit, the critical packet value required for a net gain was respectively greater than 3.67, 6 and 2.5 units (first threshold rounded). At the modeled weight of ten, cyclic packing achieved higher weighted service on all three seeds. For weak links EDF admitted a median of 9825 packets against 8836 for cyclic packing. At synchronized period-length deadlines first-fit admitted all 10000 on every seed; the cyclic planner reached the common 45 CPU-second budget each time.
+
+A separate controlled experiment released one flexible packet and a second, optionally single-channel packet every 100 ms. When every second device had a channel restriction, the median number admitted was 7610 with 100 ms frames, 9400 with 200 ms frames and 5640 with 500 ms frames. EDF admitted 7610; a greedy control that served the least flexible simultaneous arrival first admitted all 10000. These measurements show a priority-service advantage in grouped alarms and sensitivity to frame size and baseline policy. The measured quality is on-time admission in simulation; the theoretical approximation concerns machine load.
 
 \subsection{Invariant Verification}
 All system invariants were verified on the final schedules:
@@ -787,8 +618,8 @@ Table~\ref{tab:energy_comparison} shows the energy under the state-based Class A
 \toprule
 \textbf{Algorithm} & \textbf{Makespan (ms)} & \textbf{Total Energy (mJ)} & \textbf{Energy vs. Ours} \\
 \midrule
-\textbf{2-Approx (Ours)} & \textbf{2,105} & \textbf{5,922.7} & \textbf{1.00$\times$} \\
-Max-Min & 1,323 & 7,355.3 & 1.24$\times$ \\
+\textbf{2-Approx (Ours)} & \textbf{2,145} & \textbf{5,894.3} & \textbf{1.00$\times$} \\
+Max-Min & 1,323 & 7,355.3 & 1.25$\times$ \\
 Greedy Least-Loaded & 1,338 & 7,458.1 & 1.26$\times$ \\
 Min-Min & 1,452 & 7,440.7 & 1.26$\times$ \\
 Random Assignment & 2,532 & 6,631.9 & 1.12$\times$ \\
@@ -796,14 +627,14 @@ Random Assignment & 2,532 & 6,631.9 & 1.12$\times$ \\
 \end{tabular}
 \end{table}
 
-The table shows a trade-off: heuristics lower the makespan by moving packets onto higher Spreading Factors, which costs up to 26\% more energy. Most of our saving comes from Phase 1, which starts each job on its fastest machine. Phase 1.5 itself saves 22.4~mJ (0.4\%) here.
+The table shows a trade-off: heuristics lower the makespan by moving packets onto higher Spreading Factors, which costs up to 26\% more energy. Phase 1 starts each job on its fastest machine, then reassigns jobs to balance machine load. Phase 1.5 itself saves 1456.8~mJ (19.8\%) here.
 
 \section{Conclusion and Future Work}
 \label{sec:conclusion}
 
 In this report, we presented a combinatorial approximation framework for real-time packet scheduling in LoRaWAN networks. By formulating $\langle \text{SF}, \text{CH} \rangle$ pairs as unrelated parallel machines, we implemented Gairing et al.'s 2-approximation based on Truemper's logarithmic transformation and unsplittable blocking flows. We added a Segment Tree to enforce the demodulation limit, deadline-aware repair, and priority-based dropping, and we gave worst-case time bounds for the full framework.
 
-Against exhaustive search on 6,000 random small instances, the implementation respected the $2\times$ guarantee in every case. On our benchmark it reached $1.999\times$ the lower bound on $\text{OPT}$ and $1.698\times$ the best known solution. Heuristics achieve lower makespans on this benchmark, while our algorithm offers the worst-case guarantee and lower energy use.
+Against exhaustive search on 6,000 random small instances, the implementation respected the $2\times$ guarantee in every case. On our benchmark it reached $1.733\times$ the exact machine-load optimum. Heuristics achieve lower makespans on this benchmark, while our algorithm offers the worst-case guarantee and lower energy use.
 
 Future work will explore:
 \begin{enumerate}

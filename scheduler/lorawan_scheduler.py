@@ -11,6 +11,7 @@ post-hoc check, so violations are caught at placement time and packets are
 time-shifted or moved to another machine before resorting to drops.
 """
 
+from dataclasses import replace
 import heapq
 from typing import Dict, List, Optional, Tuple
 
@@ -219,13 +220,13 @@ def lorawan_hypercycle_scheduler(
     result = ScheduleResult()
 
     # Step 1: Clamp deadlines
-    for pkt in packets:
-        pkt.deadline = min(pkt.deadline, H_ms)
+    packets = [replace(pkt, deadline=min(pkt.deadline, H_ms)) for pkt in packets]
 
     pkt_by_id = {pkt.id: pkt for pkt in packets}
     candidate_ids: List[int] = []
     for pkt in packets:
-        if any(toa < INF for toa in P_full[pkt.id]):
+        if any(toa < INF and max(0, pkt.release_time) + toa <= pkt.deadline
+               for toa in P_full[pkt.id]):
             candidate_ids.append(pkt.id)
         else:
             result.add_drop(pkt.id)

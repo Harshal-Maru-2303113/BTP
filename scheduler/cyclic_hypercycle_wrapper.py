@@ -7,8 +7,7 @@ Implements a hierarchical multi-cycle executive for periodic LoRaWAN traffic:
   - Carryover Buffer: Packets dropped in minor cycle k due to transient capacity
     or demodulation congestion are deferred to cycle k+1 if their remaining
     slack allows (D_i >= (k+1)*tau + min_j P_ij).
-  - Priority Boosting: Deferred packets receive priority escalation to prevent
-    starvation while strictly bounding jitter within their period D_i = r_i + T_i.
+  - Carryover packets keep their original priority and absolute deadline.
 
 In every minor cycle k, load <= 2 * w_k* <= 2 * OPT_k, where OPT_k covers the packets
 of the last Phase 1 run in that cycle. Load <= tau_k is enforced by the scheduler's
@@ -16,8 +15,6 @@ drop check; it does not follow from the bound.
 """
 
 from typing import List, Dict, Tuple, Optional, Set, Any
-import copy
-import math
 
 from data_structures import (
     Packet, Machine, ScheduleEntry, ScheduleResult, CyclicScheduleResult, INF,
@@ -27,69 +24,58 @@ from scheduler.lorawan_scheduler import lorawan_hypercycle_scheduler
 from validator.invariant_checker import check_schedule_validity
 
 
-def check_apr_feasibility(
-    candidate_packets: List[Packet],
-    machines: List[Machine],
-    P_full: Any,
-    tau_k: int,
-    max_demod: int = 8,
-) -> Tuple[bool, float]:
-    """
-    Evaluates the A Priori (APR) Schedulability Bound for candidate_packets in a cycle of duration tau_k.
-
-    Returns (is_feasible, apr_ratio).
-    If is_feasible is True (apr_ratio <= 1.0), the candidate set is mathematically
-    certified to fit without running the combinatorial packing algorithm.
-    """
-    if not candidate_packets:
-        return True, 0.0
-
+def _admission_witness(
+    candidate_packets: List[Packet], machines: List[Machine], P_full: Any,
+    tau_k: int, max_demod: int, E_full: Optional[List[List[float]]] = None,
+) -> Tuple[Optional[ScheduleResult], float]:
+    """Construct a frame schedule with machine load <= twice a proven lower bound."""
     m = len(machines)
-    min_toas = []
-    deadlines = []
-    for p in candidate_packets:
-        row = P_full[p.id]
-        feasible_toas = [row[j] for j in range(m) if row[j] < INF]
-        if not feasible_toas:
-            return False, float("inf")
-        p_min = min(feasible_toas)
-        # Release + ToA must not exceed local deadline or cycle duration
-        if p.release_time + p_min > p.deadline or p.release_time + p_min > tau_k:
-            return False, float("inf")
-        min_toas.append(p_min)
-        deadlines.append(p.deadline)
+    if not candidate_packets:
+        return ScheduleResult(feasible=True), 0.0
+    if not m or max_demod <= 0 or tau_k <= 0:
+        return None, float("inf")
 
-    W = sum(min_toas)
-    p_max_min = max(min_toas)
-    avg_load = W / m if m > 0 else W
-    analytical_lb = max(int(math.ceil(avg_load)), p_max_min)
+    minima = [min(P_full[p.id]) for p in candidate_packets]
+    if max(minima) >= INF:
+        return None, float("inf")
+    lower = max(max(minima), (sum(minima) + m - 1) // m)
+    loads = [0] * m
+    machine_free = [0] * m
+    receiver_free = [0] * min(m, max_demod)
+    result = ScheduleResult(feasible=True, approx_ratio_w=lower)
+    ratio = 0.0
+    for pkt in sorted(candidate_packets, key=lambda p: (p.deadline, -p.priority, p.id)):
+        lane = min(range(len(receiver_free)), key=receiver_free.__getitem__)
+        options = []
+        limit = min(tau_k, pkt.deadline)
+        for j, duration in enumerate(P_full[pkt.id]):
+            if duration >= INF or duration > lower or loads[j] + duration > 2 * lower:
+                continue
+            start = max(pkt.release_time, machine_free[j], receiver_free[lane])
+            finish = start + duration
+            if finish <= limit:
+                energy = E_full[pkt.id][j] if E_full is not None else 0
+                options.append((energy, finish, loads[j], j, start))
+        if not options:
+            return None, float("inf")
+        _, finish, _, j, start = min(options)
+        loads[j] += finish - start
+        machine_free[j] = receiver_free[lane] = finish
+        ratio = max(ratio, finish / limit)
+        result.entries.append(ScheduleEntry(
+            pkt.id, j, start, finish, pkt.deadline, True,
+            machines[j].sf, machines[j].channel, pkt.release_time,
+        ))
+    result.makespan_ms = max(machine_free)
+    result.machine_makespan_ms = max(loads)
+    result.phase1_packet_ids = [p.id for p in candidate_packets]
+    return result, ratio
 
-    # 2-Approximation upper bound: UB <= 2 * LB
-    ub_makespan = 2 * analytical_lb
 
-    # Gateway demodulation concurrency lower bound across receiver paths
-    demod_load = int(math.ceil(W / max_demod)) if max_demod > 0 else 0
-
-    worst_case_demand = max(ub_makespan, demod_load)
-    apr_ratio = worst_case_demand / tau_k if tau_k > 0 else float("inf")
-
-    # In addition to the cycle duration tau_k, check deadline prefixes:
-    # (demand for packets with deadline <= d cannot exceed d)
-    unique_deadlines = sorted(set(deadlines))
-    for d in unique_deadlines:
-        prefix_toas = [toa for toa, dead in zip(min_toas, deadlines) if dead <= d]
-        prefix_w = sum(prefix_toas)
-        prefix_pmax = max(prefix_toas)
-        prefix_lb = max(int(math.ceil(prefix_w / m if m > 0 else prefix_w)), prefix_pmax)
-        prefix_ub = 2 * prefix_lb
-        prefix_demod = int(math.ceil(prefix_w / max_demod)) if max_demod > 0 else 0
-        if max(prefix_ub, prefix_demod) > d:
-            prefix_ratio = max(prefix_ub, prefix_demod) / d if d > 0 else float("inf")
-            return False, max(apr_ratio, prefix_ratio)
-
-    # If worst_case_demand <= tau_k and all deadline prefixes hold, it is guaranteed feasible a priori
-    is_feasible = (apr_ratio <= 1.0)
-    return is_feasible, apr_ratio
+def check_apr_feasibility(candidate_packets, machines, P_full, tau_k, max_demod=8):
+    """Return witness success and maximum finish/deadline ratio (infinity on failure)."""
+    witness, ratio = _admission_witness(candidate_packets, machines, P_full, tau_k, max_demod)
+    return witness is not None, ratio
 
 
 def run_cyclic_hypercycle_scheduler(
@@ -165,7 +151,6 @@ def run_cyclic_hypercycle_scheduler(
     max_demod = config.gateway.max_concurrent_demodulations
     enable_carryover = cyclic_cfg.enable_packet_carryover
     max_hops = cyclic_cfg.max_carryover_cycles
-    priority_boost = cyclic_cfg.carryover_priority_boost
 
     pkt_by_id: Dict[int, Packet] = {pkt.id: pkt for pkt in packets}
     m = len(machines)
@@ -223,7 +208,7 @@ def run_cyclic_hypercycle_scheduler(
         # (a) New arrivals
         for p in cycle_arrivals[k]:
             local_rel = max(0, p.release_time - t_start)
-            local_dead = max(1, min(tau_k, p.deadline - t_start))
+            local_dead = min(tau_k, p.deadline - t_start)
             messages.append(Packet(
                 id=p.id,
                 release_time=local_rel,
@@ -238,7 +223,7 @@ def run_cyclic_hypercycle_scheduler(
         for pid in eligible_carryover_pids:
             p = pkt_by_id[pid]
             # No priority escalation: carryover packet keeps original priority
-            local_dead = max(1, min(tau_k, p.deadline - t_start))
+            local_dead = min(tau_k, p.deadline - t_start)
             messages.append(Packet(
                 id=p.id,
                 release_time=0,  # Available immediately at cycle start
@@ -283,11 +268,13 @@ def run_cyclic_hypercycle_scheduler(
             candidate_set = done + [msg]
 
             # Use APR ratio to determine if it is feasible to schedule
-            is_apr_feasible, apr_ratio = check_apr_feasibility(
-                candidate_set, machines, P_full, tau_k, max_demod
+            witness, _ = _admission_witness(
+                candidate_set, machines, P_full, tau_k, max_demod,
+                E_full if enable_energy_opt else None,
             )
 
-            if is_apr_feasible:
+            if witness is not None:
+                last_feasible_schedule = witness
                 # If yes: we do not run the algorithm and move to next packet after adding it to done set
                 done.append(msg)
                 apr_shortcircuits += 1
@@ -332,46 +319,7 @@ def run_cyclic_hypercycle_scheduler(
                             del carryover_buffer[msg.id]
 
         # 4. Finalize schedule for the done set in cycle k
-        if done:
-            done_ids = {p.id for p in done}
-            if (
-                last_feasible_schedule is not None
-                and len(last_feasible_schedule.entries) == len(done)
-                and {e.packet_id for e in last_feasible_schedule.entries} == done_ids
-            ):
-                local_res = last_feasible_schedule
-            else:
-                local_res = lorawan_hypercycle_scheduler(
-                    packets=done,
-                    machines=machines,
-                    P_full=P_full,
-                    H_ms=tau_k,
-                    max_demod=max_demod,
-                    check_invariants=check_invariants,
-                    E_full=E_full,
-                    enable_energy_opt=enable_energy_opt,
-                )
-        else:
-            local_res = ScheduleResult()
-
-        # Handle any unexpected drops from local_res
-        for dropped_pid in local_res.dropped_packet_ids:
-            cycle_drops += 1
-            orig_p = pkt_by_id[dropped_pid]
-            if orig_p.deadline <= t_end or not enable_carryover:
-                unrecoverable_dropped_ids.append(dropped_pid)
-                if dropped_pid in carryover_buffer:
-                    del carryover_buffer[dropped_pid]
-            else:
-                current_hops = carryover_buffer.get(dropped_pid, 0)
-                next_t_start = t_end
-                earliest_next_finish = next_t_start + min_toa_by_id[dropped_pid]
-                if (earliest_next_finish <= orig_p.deadline) and (current_hops + 1 <= max_hops) and (next_t_start < H_ms):
-                    carryover_buffer[dropped_pid] = current_hops + 1
-                else:
-                    unrecoverable_dropped_ids.append(dropped_pid)
-                    if dropped_pid in carryover_buffer:
-                        del carryover_buffer[dropped_pid]
+        local_res = last_feasible_schedule or ScheduleResult()
 
         # 5. Map scheduled entries back to global timeline [t_start, t_end)
         scheduled_in_cycle: Set[int] = set()

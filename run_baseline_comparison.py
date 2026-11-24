@@ -292,8 +292,8 @@ def main():
             f"{b_data['runtime_s']:>10.4f}"
         )
 
-    print(f"\n  [APR Bound Short-Circuit Efficiency]")
-    print(f"  Packets certified & accepted via APR bound without simulation: {total_apr_skips}")
+    print(f"\n  [Frame admission results]")
+    print(f"  Admission attempts accepted with a constructive schedule: {total_apr_skips}")
     print(f"  Packing algorithm invocations required:                       {total_packing_runs}")
 
     # ── Save results to JSON ──────────────────────────────────────────

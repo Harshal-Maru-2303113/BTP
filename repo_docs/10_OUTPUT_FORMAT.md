@@ -94,8 +94,8 @@ SUMMARY       — final counts, timeline span, machine makespan, ratio
 | Metric | What It Means |
 |---|---|
 | `makespan_ms` | Latest chronological finish time across the timeline (default run: 90,150 ms of 100,000 ms) |
-| `machine_makespan_ms` | Maximum total airtime on any single machine (default run: 2,105 ms) |
-| `approx_w_star` | Lower bound: OPT ≥ w* for the last Phase 1 packets (default run: 1,053 ms) |
-| `machine_makespan / ILP` | Ratio to the best solution found (default run: 2,105 / 1,240 = 1.698; 1,240 is not proven optimal) |
+| `machine_makespan_ms` | Maximum total airtime on any single machine (default run: 2,145 ms) |
+| `approx_w_star` | Lower bound: OPT ≥ w* for the last Phase 1 packets (default run: 1,075 ms) |
+| `machine_makespan / ILP` | Ratio to the best solution found (default run: 2,145 / 1,240 = 1.730; 1,240 is not proven optimal) |
 | `max_concurrent` | Peak simultaneous receptions (must be ≤ limit; default run reaches 8/8) |
 | `drop_rate_pct` | Percentage of packets dropped (default run: 0%; slack mode: 64.29%) |

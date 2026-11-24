@@ -14,6 +14,7 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import time
+from fractions import Fraction
 import math
 import itertools
 from typing import List, Tuple, Dict, Optional
@@ -44,14 +45,14 @@ def naive_bruteforce_makespan(
     if any(len(choices) == 0 for choices in feasible_choices):
         return INF, [-1] * n, time.time() - t_start
 
-    best_cmax = INF
+    best_cmax = float("inf")
     best_assignment = [-1] * n
 
     for assignment in itertools.product(*feasible_choices):
         loads = [0] * m
         for i, j in enumerate(assignment):
             loads[j] += P[i][j]
-        cmax = max(loads)
+        cmax = max(loads, default=0)
         if cmax < best_cmax:
             best_cmax = cmax
             best_assignment = list(assignment)
@@ -65,7 +66,8 @@ def theoretical_lower_bound(n: int, m: int, P: List[List[int]]) -> int:
     Proven lower bound on OPT from three facts:
 
     1. Some machine runs the longest job: OPT >= max_i min_j P_ij.
-    2. A job with one usable machine must run there: OPT >= forced load of j.
+    2. Jobs sharing an eligible machine set S need at least their total minimum
+       airtime divided by |S|. This includes forced load on a single machine.
     3. Weighted capacity. Let a_i = min_j P_ij and r_j = max_i (a_i / P_ij).
        For any fractional assignment x with loads <= L:
          sum_i a_i = sum_ij x_ij a_i <= sum_ij x_ij P_ij r_j <= L sum_j r_j,
@@ -75,8 +77,8 @@ def theoretical_lower_bound(n: int, m: int, P: List[List[int]]) -> int:
     """
     if n == 0:
         return 0
-    forced = [0] * m
-    ratio = [0.0] * m
+    group_work = {}
+    ratio = [Fraction(0)] * m
     total_min = 0
     lb = 0
     for i in range(n):
@@ -86,13 +88,14 @@ def theoretical_lower_bound(n: int, m: int, P: List[List[int]]) -> int:
         a_i = min(P[i][j] for j in finite)
         total_min += a_i
         lb = max(lb, a_i)
-        if len(finite) == 1:
-            forced[finite[0]] += a_i
+        eligible = tuple(finite)
+        group_work[eligible] = group_work.get(eligible, 0) + a_i
         for j in finite:
-            ratio[j] = max(ratio[j], a_i / P[i][j])
-    # Shave the float divide before the ceiling so the bound stays valid.
-    capacity_bound = math.ceil(total_min / sum(ratio) * (1 - 1e-12))
-    return max(lb, max(forced), capacity_bound)
+            ratio[j] = max(ratio[j], Fraction(a_i, P[i][j]))
+    capacity_bound = math.ceil(total_min / sum(ratio))
+    # Jobs with the same eligible set must share only those machines.
+    group_bound = max((work + len(group) - 1) // len(group) for group, work in group_work.items())
+    return max(lb, group_bound, capacity_bound)
 
 
 def compute_greedy_lpt_ub(n: int, m: int, P: List[List[int]]) -> Tuple[int, List[int]]:
@@ -152,8 +155,9 @@ def exact_optimal_makespan(
 
     # Seed with greedy LPT upper bound
     greedy_ub, greedy_assign = compute_greedy_lpt_ub(n, m, P)
-    best_cmax = min(initial_ub, greedy_ub)
-    best_assignment = list(greedy_assign) if greedy_ub <= initial_ub else [-1] * n
+    # A numeric hint alone supplies no incumbent assignment.
+    best_cmax = greedy_ub
+    best_assignment = list(greedy_assign)
 
     # If greedy bound matches theoretical lower bound, it is 100% provably optimal!
     if best_cmax <= lb_all:
@@ -358,8 +362,8 @@ def compare_scheduled_packets_opt(config_path: str = "config.json") -> Dict:
     print(f"  Best Makespan Found             : {best} ms ({'proven OPT' if proven else 'time limit, not proven'})")
     print(f"  Scheduler Machine Makespan      : {sched_machine_makespan} ms")
     print(f"  Timeline Makespan (Finish time) : {sched_data['makespan_ms']} ms")
-    print(f"  Scheduler / LB                  : {sched_machine_makespan / lb:.4f}")
-    print(f"  Scheduler / Best Found          : {sched_machine_makespan / best:.4f}")
+    print(f"  Scheduler / LB                  : {sched_machine_makespan / lb if lb else None}")
+    print(f"  Scheduler / Best Found          : {sched_machine_makespan / best if best else None}")
     print("=" * 80)
     return {
         "n_scheduled": n_sched,

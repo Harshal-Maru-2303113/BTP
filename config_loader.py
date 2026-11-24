@@ -194,27 +194,36 @@ def load_config(path: str = "config.json") -> SimConfig:
         ),
     )
 
-    # ---- basic sanity checks ---- #
-    assert config.network.num_channels > 0, "num_channels must be > 0"
-    assert all(7 <= sf <= 12 for sf in config.network.spreading_factors), \
-        "Spreading factors must be in [7, 12]"
-    assert config.network.hypercycle_duration_s > 0, "H must be > 0"
-    assert config.gateway.max_concurrent_demodulations > 0
-    assert config.traffic.num_end_devices > 0
-    assert len(config.traffic.periods_s) > 0
-    assert config.traffic.deadline_slack_factor >= 1.0, \
-        "deadline_slack_factor must be >= 1.0"
-
-    if config.cyclic_executive.enable_cyclic_mode:
-        if config.cyclic_executive.minor_cycle_durations_ms:
-            assert all(d > 0 for d in config.cyclic_executive.minor_cycle_durations_ms), \
-                "All minor cycle durations must be > 0"
-            total_dur_ms = sum(config.cyclic_executive.minor_cycle_durations_ms)
-            assert total_dur_ms == config.network.hypercycle_duration_ms, \
-                f"Sum of heterogeneous minor cycle durations ({total_dur_ms} ms) must equal hypercycle duration ({config.network.hypercycle_duration_ms} ms)"
-        else:
-            assert config.cyclic_executive.minor_cycle_duration_s > 0, "minor_cycle_duration_s must be > 0"
-            assert config.network.hypercycle_duration_ms % config.cyclic_executive.minor_cycle_duration_ms == 0, \
-                f"Hypercycle duration ({config.network.hypercycle_duration_ms} ms) must be evenly divisible by minor cycle ({config.cyclic_executive.minor_cycle_duration_ms} ms)"
+    net = config.network
+    traf = config.traffic
+    phy = config.lora_phy
+    cyc = config.cyclic_executive
+    if net.num_channels <= 0 or net.hypercycle_duration_ms <= 0:
+        raise ValueError("A positive channel count and millisecond horizon are required")
+    if (not net.spreading_factors or len(set(net.spreading_factors)) != len(net.spreading_factors)
+            or any(sf not in range(7, 13) for sf in net.spreading_factors)):
+        raise ValueError("spreading_factors must be distinct values from 7 to 12")
+    if net.duty_cycle_limit is not None and not 0 < net.duty_cycle_limit <= 1:
+        raise ValueError("duty_cycle_limit must be in (0, 1] or null")
+    if config.gateway.max_concurrent_demodulations <= 0 or traf.num_end_devices <= 0:
+        raise ValueError("Positive demodulator and device counts are required")
+    if not traf.periods_s or any(int(p * 1000) <= 0 for p in traf.periods_s):
+        raise ValueError("periods_s must contain positive millisecond periods")
+    if not traf.payload_sizes_bytes or any(size < 0 for size in traf.payload_sizes_bytes):
+        raise ValueError("payload_sizes_bytes must contain nonnegative payload sizes")
+    if len(traf.priority_range) != 2 or traf.priority_range[0] > traf.priority_range[1]:
+        raise ValueError("priority_range must contain an ordered pair")
+    if traf.deadline_slack_factor < 1 or cyc.deadline_mode not in ("period", "slack"):
+        raise ValueError("Select period or slack deadlines with deadline_slack_factor >= 1")
+    if config.toa_mode not in ("real", "synthetic"):
+        raise ValueError("toa_mode must be real or synthetic")
+    if phy.bandwidth_hz <= 0 or phy.coding_rate not in range(1, 5):
+        raise ValueError("A positive bandwidth and coding rate 1 to 4 are required")
+    if cyc.enable_cyclic_mode:
+        if cyc.minor_cycle_durations_ms:
+            if min(cyc.minor_cycle_durations_ms) <= 0 or sum(cyc.minor_cycle_durations_ms) != net.hypercycle_duration_ms:
+                raise ValueError("Positive minor cycle durations must sum to the hypercycle duration")
+        elif cyc.minor_cycle_duration_ms <= 0 or net.hypercycle_duration_ms % cyc.minor_cycle_duration_ms:
+            raise ValueError("Hypercycle duration must be divisible by a positive minor cycle duration")
 
     return config

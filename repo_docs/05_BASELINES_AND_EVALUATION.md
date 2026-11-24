@@ -50,64 +50,30 @@ In addition to classical $R \parallel C_{\max}$ heuristics, we benchmark against
 
 ---
 
-## Incremental Cyclic Executive Loop & The APR Schedulability Bound
+## Incremental frame admission
 
-### Dispatch Pseudocode
-```
-For each minor cycle k (duration tau_k):
-  messages = pending + arrivals
-  sort messages ascending by deadline
-  done = []
-  
-  For each msg in messages:
-    candidate_set = done + [msg]
-    Check APR ratio on candidate_set (analytical bound UB <= tau_k)
-    If YES:
-      done.append(msg)   // Admit directly WITHOUT simulating packing algorithm
-    If NO:
-      Run combinatorial packing algorithm (Gairing et al. 2007)
-      If packing succeeds (0 drops):
-        done.append(msg)
-      Else:
-        If msg.deadline <= cycle_end:
-          Report unrecoverable deadline failure (drop)
-        Else:
-          Add to pending carryover with NO priority enhancement (priority_boost = 0.0)
-```
+For each trial set let $a_i=\min_j p_{ij}$ and $L=\max(\max_i a_i,\lceil\sum_i a_i/m\rceil)$. Every assignment spends at least $a_i$ on packet $i$, so $L\leq\mathrm{OPT}$ for the machine-load objective.
 
-### The Reference APR Algorithm: Lenstra, Shmoys, and Tardos (1990)
-- **Reference**: Lenstra, Shmoys, and Tardos (1990), *Mathematical Programming* 46, pp. 259–271. *(Paper in `papers/lenstra1990_approximation_algorithms_scheduling_unrelated_parallel_machines.pdf`)*.
-- **Lower Bound**: $LB_{\text{LST}} = \max(\max_i \min_j p_{ij}, \lceil \frac{\sum \min_j p_{ij}}{m} \rceil) \le \text{OPT}$.
-- **Gateway Limit**: $LB_{\text{demod}} = \frac{\sum \min_j p_{ij}}{N_{\text{demod}}^{\max}}$.
-- **2-Approx Upper Bound**: $UB = \max(2 \cdot LB_{\text{LST}}, LB_{\text{demod}})$.
-- **Soundness**: Since makespan $\le UB$, when $UB \le \tau_k$, feasibility is mathematically guaranteed without running any simulation. In normal periodic traffic, **100% of packets are APR-certified with 0 packing solver runs**.
+The fast path processes packets in deadline order. It chooses a finite machine option with duration at most $L$ and resulting load at most $2L$. The start is the latest of release, machine availability and earliest receiver availability. The finish must fit both the packet deadline and the frame. With energy enabled, the first preference among eligible placements is lower modeled energy. The scheduler keeps the complete placement as the admission witness.
 
----
+Inductively each appended interval respects its time window and starts after the previous use of both resources. Each receiver lane serves one packet at a time, so occupancy stays within the configured limit. The load check gives $C_{\max}^{\mathrm{mach}}\leq 2L\leq 2\mathrm{OPT}$ on this trial set. When construction fails, the scheduler tries the full packing algorithm and retains the previous successful schedule if the new candidate is deferred or dropped.
 
-## Defense Guide: Why Our Algorithm is Superior in Real LoRaWAN
-
-When asked why heuristics achieve lower makespan on benign instances:
-1. **Fleet Energy:** Heuristics offload to SF10–SF12, consuming **25.9% more battery energy** ($7{,}458\text{ mJ}$ vs. $5{,}922\text{ mJ}$). Ours preserves 2+ years of battery life.
-2. **Worst-Case Safety:** On unrelated machines, heuristics have an **unbounded approximation ratio ($\infty$)** and collapse under emergency bursts. Ours has a **proven $C_{\max} \le 2 \cdot \text{OPT}$** bound.
-3. **Embedded Gateway Feasibility:** The $O(1)$ APR ratio check enables zero-computation admittance on embedded microcontrollers during normal operation.
-4. **Hardware Realism:** Strict continuous $\Omega(t) \le 8$ concurrency enforcement.
-
-
----
+Three packets of 4 ms restricted to one of three machines illustrate the error in the former rule. With release zero, deadline and frame length 10 ms, and three receivers, $L=4$ ms. The former test accepted because $2L=8$ ms, although the only usable machine needs 12 ms. Gairing et al., Theorem 3.4, bounds assignment load against the optimum. It supplies no deadline admission test.
 
 ## Evaluation Results
 
 ### Benchmark A: Full Workload (`run_baseline_comparison.py`, n=224, m=48)
 
-Proven lower bound on OPT: 1,053 ms. Best ILP solution found: 1,240 ms, not proven optimal.
 
-| Algorithm | Makespan (ms) | vs Best Known | vs LB | Guarantee | Energy (mJ) | Time (s) |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **2-Approx (Ours)** | 2,105 | 1.698 | 1.999 | ≤ 2 × OPT | 5,922.7 | 0.590 |
-| Max-Min | 1,323 | 1.067 | 1.256 | None | 7,355.3 | 0.137 |
-| Greedy Least-Loaded | 1,338 | 1.079 | 1.271 | None | 7,458.1 | 0.002 |
-| Min-Min | 1,452 | 1.171 | 1.379 | None | 7,440.7 | 0.134 |
-| Random Assignment | 2,532 | 2.042 | 2.405 | None | 6,631.9 | 0.013 |
+The eligible-set bound is 1,237 ms. A counting proof and matching assignment give the exact optimum of 1,238 ms (upper_bound_proof.md, §12).
+
+| Algorithm | Machine load (ms) | Load / exact OPT | Modeled energy (mJ) | Time (s) |
+|---|---:|---:|---:|---:|
+| 2-Approx (Ours) | 2,145 | 1.733 | 5,894.3 | 0.4559 |
+| Max-Min | 1,323 | 1.069 | 7,355.3 | 0.0285 |
+| Greedy Least-Loaded | 1,338 | 1.081 | 7,458.1 | 0.0007 |
+| Min-Min | 1,452 | 1.173 | 7,440.7 | 0.0377 |
+| Random Assignment | 2,532 | 2.045 | 6,631.9 | 0.0035 |
 
 The heuristics have the lower makespan on this instance. The 2-approximation offers a worst-case guarantee and uses the least energy.
 
@@ -116,7 +82,7 @@ The heuristics have the lower makespan on this instance. The 2-approximation off
 | Metric | Period mode (default) | Slack mode |
 |---|:---:|:---:|
 | Packets Scheduled | 224 / 224 | 80 / 224 |
-| Machine Load Makespan | 2,105 ms | 864 ms |
+| Machine Load Makespan | 2,145 ms | 848 ms |
 | Timeline Calendar Span | 90,150 ms | 90,088 ms |
 | Concurrent Demodulations | 8 / 8 | 8 / 8 |
 

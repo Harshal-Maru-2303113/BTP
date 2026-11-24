@@ -31,13 +31,13 @@ A 4-phase algorithm:
 
 - **Theoretical guarantee**: Machine load ≤ 2w* ≤ 2 × OPT of the packets in the last Phase 1 run. Checked against exhaustive search on 6,000 random small instances.
 - **Full workload** (`run_baseline_comparison.py`, all 224 packets):
-  - Machine load: **2,105 ms**. OPT is in [1,053, 1,240] ms, where 1,240 is the best ILP solution found and is not proven optimal.
-  - Ratio 1.698 against the best known solution, 1.999 against the lower bound.
+  - Machine load: **2,145 ms**. The exact benchmark optimum is 1,238 ms (proof §12).
+  - Ratio 1.733 against exact OPT.
   - Max-Min: 1,323 ms; Greedy: 1,338 ms; Min-Min: 1,452 ms. The heuristics have the lower makespan on this instance.
-  - Energy: **5,922.7 mJ** (26.4 mJ/pkt) against 6,632–7,458 mJ for the baselines. Most of this comes from Phase 1; Phase 1.5 saves 22.4 mJ (0.4%).
+  - Energy: **5,894.3 mJ** (26.4 mJ/pkt) against 6,632–7,458 mJ for the baselines. Phase 1.5 saved 1456.8 mJ (19.8%).
 - **End-to-end** (`main.py`):
   - Period mode (default): 224 of 224 scheduled, timeline span 90,150 ms.
-  - Slack mode (stress): 80 of 224 scheduled, 144 dropped, load 864 ms, timeline span 90,088 ms.
+  - Slack mode (stress): 80 of 224 scheduled, 144 dropped, load 848 ms, timeline span 90,088 ms.
 
 ---
 

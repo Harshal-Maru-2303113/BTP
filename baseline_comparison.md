@@ -142,20 +142,16 @@ This is the only algorithm in this comparison with a constant-factor worst-case 
 | Hypercycle (H) | 100,000 ms |
 | ToA range (usable entries) | [62, 988] ms |
 | Mean ToA | 149.1 ms |
-| Proven lower bound on OPT (LB) | **1,053 ms** |
-| Best ILP solution found | **1,240 ms**, not proven optimal (HiGHS, 30 s and 60 s runs) |
 
-So OPT is in [1,053, 1,240] ms.
+The eligible-set bound is 1,237 ms. A counting proof and matching assignment give the exact optimum of 1,238 ms (upper_bound_proof.md, §12).
 
-### 4.2 Results Table
-
-| Algorithm | Makespan (ms) | vs Best Known | vs LB | Guarantee | Energy (mJ) | Time (s) |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **2-Approx (Ours)** | 2,105 | 1.698 | 1.999 | ≤ 2 × OPT | 5,922.7 | 0.590 |
-| Max-Min | 1,323 | 1.067 | 1.256 | None | 7,355.3 | 0.137 |
-| Greedy Least-Loaded | 1,338 | 1.079 | 1.271 | None | 7,458.1 | 0.002 |
-| Min-Min | 1,452 | 1.171 | 1.379 | None | 7,440.7 | 0.134 |
-| Random Assignment | 2,532 | 2.042 | 2.405 | None | 6,631.9 | 0.013 |
+| Algorithm | Machine load (ms) | Load / exact OPT | Modeled energy (mJ) | Time (s) |
+|---|---:|---:|---:|---:|
+| 2-Approx (Ours) | 2,145 | 1.733 | 5,894.3 | 0.4559 |
+| Max-Min | 1,323 | 1.069 | 7,355.3 | 0.0285 |
+| Greedy Least-Loaded | 1,338 | 1.081 | 7,458.1 | 0.0007 |
+| Min-Min | 1,452 | 1.173 | 7,440.7 | 0.0377 |
+| Random Assignment | 2,532 | 2.045 | 6,631.9 | 0.0035 |
 
 Random Assignment averages 2,221 ms over 10 seeds.
 
@@ -164,7 +160,7 @@ Random Assignment averages 2,221 ms over 10 seeds.
 ## 5. Analysis
 
 > [!IMPORTANT]
-> On this benchmark, all three heuristics have a lower makespan than the 2-approximation. Max-Min reaches 1,323 ms against 2,105 ms.
+> On this benchmark, all three heuristics have a lower makespan than the 2-approximation. Max-Min reaches 1,323 ms against 2,145 ms.
 
 Why this happens:
 
@@ -179,6 +175,8 @@ What the algorithm offers instead:
 ---
 
 ## 6. Stress Testing
+
+Sections 6–8 record the earlier implementation and lower bound. The refreshed default-instance measurements are in Section 4.
 
 `run_stress_test.py` runs 5 suites. Each cell shows makespan and its ratio to a **proven lower bound on OPT (LB)**. LB is the larger of w\* and the bound from `theoretical_lower_bound`. A ratio is therefore an upper bound on the true ratio to OPT, and a value near 1.00 means nearly optimal.
 

@@ -1,3 +1,15 @@
+Research review, 2026-11-21
+===========================
+The older report below records the November 3 implementation. Its open questions and figures are historical.
+
+Compared the assignment routines with Definitions 2.3 and 2.4 and Figures 1 and 2 of the supplied Gairing, Monien and Woclaw paper. Corrected helpful-source selection, stale level edges, and unsupported failure exits. The Python implementation rebuilds live successor lists and has different runtime costs.
+
+The former admission proof accepted three 4 ms jobs forced onto one of three machines in a 10 ms frame. Replaced that rule with explicit machine and receiver reservations; the cyclic dispatcher retains each successful schedule. The new proof and model assumptions are in upper_bound_proof.md and main.pdf.
+
+Checked 6000 seeded matrices (seed 2718, 1-6 jobs, 1-4 machines) against exhaustive assignments, including the decision at the optimal threshold. Re-ran 14 periodic and stress configurations, all five deadline baselines and the monolithic periodic and slack modes. The 224-packet cyclic run scheduled 224 packets in period mode and 136 under the 2x-airtime deadline. A counting obstruction and matching assignment prove the default 224-packet machine-load optimum is 1238 ms. See section 12 of upper_bound_proof.md and test_default_benchmark_exact_machine_load_certificate. Simulated schedulability and energy have no hardware validation here.
+
+Historical audit follows
+------------------------
 LoRaWAN Hypercycle Scheduler: Audit and Fix Report
 ==================================================
 Date: 2026-11-03

@@ -1,17 +1,15 @@
 """
 Binary search over candidate makespan w  (Theorem 3.4)
 
-Finds the smallest w for which Unsplittable-Truemper produces an
+Finds a threshold w for which Unsplittable-Truemper produces an
 assignment with all loads ≤ 2w, yielding Cost(P, α) ≤ 2·OPT(P).
 
-Overall complexity: O(m² · A · log m · log(w_max - w_min))
+Published algorithm complexity: O(m² · A · log m · log(w_max - w_min))
 """
 
-import math
 from typing import List, Optional, Tuple
 
 from data_structures import INF
-from approximation.graph_utils import compute_loads
 from approximation.truemper import unsplittable_truemper
 
 
@@ -60,11 +58,11 @@ def find_2approx_assignment(
         min_toas.append(row_min)
 
     sum_min = sum(min_toas)
-    w_min = max(max(min_toas), math.ceil(sum_min / m))
+    w_min = max(max(min_toas), (sum_min + m - 1) // m)
     w_max = sum_min if H_ms is None else min(H_ms, sum_min)
 
-    # Ensure w_max >= w_min
-    w_max = max(w_min, w_max)
+    if w_max < w_min:
+        return None, 0
 
     # ---- Binary search ---- #
     lo, hi = w_min, w_max

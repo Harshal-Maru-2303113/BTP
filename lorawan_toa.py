@@ -9,6 +9,7 @@ Reference
 Semtech, "LoRa Modem Designer's Guide", AN1200.13, §4.1.
 """
 
+from functools import lru_cache
 import math
 from typing import List
 
@@ -137,6 +138,17 @@ def compute_toa_matrix(packets, machines: List[Machine],
     return P
 
 
+@lru_cache(maxsize=8192)
+def _rounded_exponent(p: int, m: int) -> int:
+    # Estimate in floating point, then verify both inequalities in integer arithmetic.
+    c = int(math.log(p) / math.log1p(1 / m))
+    while (m + 1) ** c > p * m ** c:
+        c -= 1
+    while (m + 1) ** (c + 1) <= p * m ** (c + 1):
+        c += 1
+    return c
+
+
 def compute_cost_matrix(P: List[List[int]], m: int) -> List[List[int]]:
     """
     Build the cost matrix C using Truemper's logarithmic transformation.
@@ -146,8 +158,6 @@ def compute_cost_matrix(P: List[List[int]], m: int) -> List[List[int]]:
     For infeasible entries (P[i][j] == INF), C[i][j] = INF.
     """
     n = len(P)
-    b = 1.0 + 1.0 / m
-    ln_b = math.log(b)
 
     C = [[INF] * m for _ in range(n)]
 
@@ -160,12 +170,6 @@ def compute_cost_matrix(P: List[List[int]], m: int) -> List[List[int]]:
                 C[i][j] = 0
                 continue
 
-            c = int(math.floor(math.log(p) / ln_b))
-            # Guard against floating-point drift: ensure b^c <= p
-            while b ** (c + 1) <= p + 1e-9:
-                c += 1
-            while c > 0 and b ** c > p + 1e-9:
-                c -= 1
-            C[i][j] = max(c, 0)
+            C[i][j] = _rounded_exponent(int(p), m)
 
     return C

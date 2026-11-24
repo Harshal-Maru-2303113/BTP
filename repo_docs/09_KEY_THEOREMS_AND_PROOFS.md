@@ -25,7 +25,7 @@ Lemma 2.2 (Load Invariance)
 2. Therefore: Cost(P, α) ≤ 2w* ≤ 2 · OPT(P)
 3. If w* = w_min, then OPT ≥ w* directly from the definition of w_min
 
-The implementation also has two failure exits that Theorem 3.3 does not cover (no progress on a zero-distance graph, iteration cap). They are tested against exhaustive search, not proven.
+The Python blocking-flow routine considers every helpful machine that can still reach a sink in the fixed level graph, including moderately loaded machines. It rebuilds live successor lists after each push. It stops when no overloaded machine can reach a sink. The paper's optimized running time assumes incremental edge lists.
 
 ---
 
@@ -70,7 +70,7 @@ After Unsplittable-Blocking-Flow:
 
 ## Phase 1.5 Energy Downshifting Preserves the Guarantee
 
-**Theorem**: Let $\alpha^*$ be the assignment produced by Phase 1.5 (Energy-Optimal Downshift). Then:
+**Theorem**: Let $\alpha^*$ be the assignment produced by Phase 1.5 (Greedy Energy Downshift). Then:
 $$C_{\max}^{\text{mach}}(\alpha^*) \le 2 \cdot \text{OPT}(P)$$
 for P over the Phase 1 packets, and
 $$\sum_{i} E(i, \alpha^*(i)) \le \sum_{i} E(i, \alpha(i))$$
@@ -95,7 +95,7 @@ $$\Omega(t) \le 8$$
 with zero overlaps on any machine.
 
 **Proof**:
-1. Each frame runs Phase 1, 1.5, 2 and 3 with horizon $\tau_k$, which gives the first bound as in the non-cyclic case.
+1. A constructive admission has load at most twice the analytical lower bound on its admitted set. A frame using the fallback runs Phase 1, 1.5, 2 and 3 with horizon $\tau_k$, which gives the first bound as in the non-cyclic case.
 2. $C_{\max}^{(k)} \le \tau_k$ holds because every transmission is placed inside the frame. It does not follow from $2\,\text{OPT}_k$, which can exceed $\tau_k$.
 3. Frames are disjoint in time, so overlap and demod limits in each frame hold globally.
 4. Deferred packets are admitted only if $t_{k+1} + \min_j p_{ij} \le D_i$, and every placement checks its deadline against the original deadline.
@@ -134,3 +134,13 @@ The timeline span accounts for release time offsets, serialization gaps, and dem
 
 ### Lower Bound (3/2 hardness)
 Lenstra, Shmoys & Tardos (1990) proved no polynomial algorithm can achieve ratio < 3/2 unless P = NP. The 2-approximation is thus within a factor 4/3 of the best possible.
+
+## Constructive frame admission
+
+For each trial set let $a_i=\min_j p_{ij}$ and $L=\max(\max_i a_i,\lceil\sum_i a_i/m\rceil)$. Every assignment spends at least $a_i$ on packet $i$, so $L\leq\mathrm{OPT}$ for the machine-load objective.
+
+The fast path processes packets in deadline order. It chooses a finite machine option with duration at most $L$ and resulting load at most $2L$. The start is the latest of release, machine availability and earliest receiver availability. The finish must fit both the packet deadline and the frame. With energy enabled, the first preference among eligible placements is lower modeled energy. The scheduler keeps the complete placement as the admission witness.
+
+Inductively each appended interval respects its time window and starts after the previous use of both resources. Each receiver lane serves one packet at a time, so occupancy stays within the configured limit. The load check gives $C_{\max}^{\mathrm{mach}}\leq 2L\leq 2\mathrm{OPT}$ on this trial set. When construction fails, the scheduler tries the full packing algorithm and retains the previous successful schedule if the new candidate is deferred or dropped.
+
+Three packets of 4 ms restricted to one of three machines illustrate the error in the former rule. With release zero, deadline and frame length 10 ms, and three receivers, $L=4$ ms. The former test accepted because $2L=8$ ms, although the only usable machine needs 12 ms. Gairing et al., Theorem 3.4, bounds assignment load against the optimum. It supplies no deadline admission test.

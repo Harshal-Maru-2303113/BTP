@@ -907,3 +907,89 @@ def test_all_five_deadline_constrained_baselines_validity():
             assert val["deadlines_ok"] is True, f"{name}: deadlines_ok failed"
             assert val["demod_limit_ok"] is True, f"{name}: demod_limit_ok failed"
 
+
+
+def test_admission_certificate_requires_a_schedule():
+    from scheduler.cyclic_hypercycle_wrapper import check_apr_feasibility
+    machines = [Machine(i, 7, i) for i in range(3)]
+    packets = [_pkt(i, 0, 10) for i in range(3)]
+    assert not check_apr_feasibility(packets, machines, [[4, INF, INF]] * 3, 10)[0]
+    # Aggregate work fits, but the two packets compete for one receiver after release.
+    late = [_pkt(i, 6, 10) for i in range(2)]
+    assert not check_apr_feasibility(late, machines, [[4]*3]*2, 10, 1)[0]
+    assert check_apr_feasibility(late, machines, [[4]*3]*2, 10, 2)[0]
+
+
+def test_blocking_flow_can_start_at_a_moderately_loaded_machine():
+    from approximation.blocking_flow import unsplittable_blocking_flow
+    # At w=4, B must send its size-1 job before A can push its size-4 job to B.
+    P = [[4,4,INF], [3,INF,INF], [2,INF,INF], [INF,1,1],
+         [INF,3,INF], [INF,3,INF], [INF,1,INF]]
+    alpha = [0,0,0,1,1,1,1]
+    loads = [9,8,0]
+    adj = {u: [] for u in range(10)}
+    adj.update({7:[0], 0:[8], 8:[3], 3:[9]})
+    _, phases = unsplittable_blocking_flow(7, 3, alpha, loads, adj, P, 4)
+    # The only outlet of B is now exhausted. No path remains from A to C.
+    assert phases == 1 and loads == [9,7,1] and alpha[3] == 2
+
+
+def test_exact_solver_requires_a_witness_and_deadlines_survive_reuse():
+    from validator.bruteforce_comparator import exact_optimal_makespan
+    value, assignment, _, proven = exact_optimal_makespan(1, 1, [[12]], initial_ub=3)
+    assert (value, assignment, proven) == (12, [0], True)
+    packet = _pkt(0, 0, 20)
+    machine = [Machine(0, 7, 0)]
+    assert not lorawan_hypercycle_scheduler([packet], machine, [[12]], 10, 1).entries
+    assert packet.deadline == 20
+    assert lorawan_hypercycle_scheduler([packet], machine, [[12]], 20, 1).entries
+
+
+def test_default_benchmark_exact_machine_load_certificate():
+    """Reproduce the counting obstruction and the 1238 ms assignment in proof §12."""
+    from collections import Counter
+    from itertools import product
+
+    config = load_config("config.json")
+    machines = create_machines(config)
+    packets = generate_packets(config, machines)
+    matrix = compute_toa_matrix(packets, machines, config)
+    # Assign each packet to its highest eligible SF, then select a channel.
+    buckets = {}
+    for i, row in enumerate(matrix):
+        sf = max(m.sf for m, t in zip(machines, row) if t < INF)
+        j = next(m.id for m in machines if m.sf == sf)
+        buckets.setdefault(sf, {}).setdefault(row[j], []).append(i)
+
+    from validator.bruteforce_comparator import theoretical_lower_bound
+    assert theoretical_lower_bound(len(packets), len(machines), matrix) == 1237
+    weights = (62, 72, 88, 119)
+    assert [len(buckets[7][t]) for t in weights] == [60, 20, 20, 25]
+    assert sum(t * len(buckets[7][t]) for t in weights) == 9895
+    for target, maximum in [(1236, 10), (1237, 5)]:
+        patterns = product(*(range(target // t + 1) for t in weights))
+        assert max(v[0] for v in patterns if sum(a*b for a,b in zip(v, weights)) == target) == maximum
+    assert 7 * 5 + 10 < 60
+
+    per_channel = {
+        7: [Counter(dict(zip(weights, pattern))) for pattern in
+            [(0,0,10,3), (0,2,7,4)] + [(7,0,1,6)]*3 + [(13,6,0,0)]*3],
+        8: [Counter(dict(zip((165,134,114), pattern))) for pattern in
+            [(5,1,2), (3,4,1), (3,4,1), (2,4,3)] + [(3,3,2)]*4],
+    }
+    alpha = [-1] * len(packets)
+    loads = [0] * len(machines)
+    for sf, groups in buckets.items():
+        resources = [m.id for m in machines if m.sf == sf]
+        assert len(resources) == 8
+        for t, ids in sorted(groups.items(), reverse=True):
+            destinations = ([j for j, counts in zip(resources, per_channel[sf])
+                             for _ in range(counts[t])] if sf in per_channel else None)
+            if destinations is not None:
+                assert len(destinations) == len(ids)
+            for index, i in enumerate(ids):
+                j = destinations[index] if destinations is not None else min(resources, key=loads.__getitem__)
+                assert matrix[i][j] == t
+                alpha[i] = j
+                loads[j] += t
+    assert len(alpha) == 224 and min(alpha) >= 0 and max(loads) == 1238

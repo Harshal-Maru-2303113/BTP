@@ -5,7 +5,7 @@ Outer loop of the Gairing–Monien–Woclaw (2007) 2-approximation framework.
 Maintains node potentials π and iteratively computes shortest-path admissible
 graphs for the inner Unsplittable-Blocking-Flow procedure.
 
-Complexity per invocation: O(m² · A · log m)
+Published algorithm with incremental edge lists: O(m² · A · log m)
 """
 
 import math
@@ -77,6 +77,11 @@ def unsplittable_truemper(
             alpha.append(best_j)
     else:
         alpha = list(alpha)
+        if len(alpha) != n or any(
+            not 0 <= j < m or P[i][j] != min(P[i]) or P[i][j] >= INF or P[i][j] > w
+            for i, j in enumerate(alpha)
+        ):
+            raise ValueError("Initial assignment must use a fastest feasible machine for each job")
 
     loads = compute_loads(n, m, P, alpha)
 
@@ -87,11 +92,7 @@ def unsplittable_truemper(
     pi_mach = [0.0] * m
     pi_job = [float(C[i][alpha[i]]) for i in range(n)]
 
-    max_iters = int(m * potential_cap) + 20
-    iters = 0
-
-    while iters < max_iters:
-        iters += 1
+    while True:
         m_plus = [j for j in range(m) if loads[j] >= 2 * w + 1]
         m_minus = [j for j in range(m) if loads[j] <= w]
 
@@ -129,10 +130,11 @@ def unsplittable_truemper(
         )
 
         # 6. M⁺_min: machines in M⁺ with minimum potential (closest to M⁻)
-        min_pi = min(pi_mach[j] for j in m_plus)
-        m_plus_min = [j for j in m_plus if abs(pi_mach[j] - min_pi) < 1e-9]
+        min_pi = min(pi_mach[j] for j in reachable_m_plus)
+        m_plus_min = [j for j in reachable_m_plus if abs(pi_mach[j] - min_pi) < 1e-9]
 
         # Restrict admissible graph to nodes reachable from M⁺_min
+        distances = d_job + d_mach
         reachable: Set[int] = set()
         q = deque([n + j for j in m_plus_min])
         for node in q:
@@ -140,7 +142,7 @@ def unsplittable_truemper(
         while q:
             u = q.popleft()
             for v in admissible_adj.get(u, []):
-                if v not in reachable:
+                if v not in reachable and distances[v] < float("inf"):
                     reachable.add(v)
                     q.append(v)
 
@@ -153,15 +155,8 @@ def unsplittable_truemper(
                 filtered_adj[u] = []
 
         # 7. Run inner loop: blocking flow
-        alpha_before = list(alpha)
         alpha, phases = unsplittable_blocking_flow(
             n, m, alpha, loads, filtered_adj, P, w,
         )
-        loads = compute_loads(n, m, P, alpha)
-
-        # Check if progress was made; if no push occurred and distances were zero, terminate
-        if alpha == alpha_before:
-            if all(abs(d_mach[j]) < 1e-9 for j in reachable_m_plus):
-                return None
-
-    return None
+        if phases == 0:
+            raise RuntimeError("Shortest-path graph did not contain an augmenting path")

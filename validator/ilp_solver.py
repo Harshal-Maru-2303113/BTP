@@ -46,6 +46,8 @@ def ilp_optimal_makespan(
         branch-and-bound if PuLP or a solver is missing. (None, None, False)
         if the instance is infeasible or no solution was found.
     """
+    if not n:
+        return 0, [], True
     if any(all(p >= INF for p in row) for row in P):
         return None, None, False
 

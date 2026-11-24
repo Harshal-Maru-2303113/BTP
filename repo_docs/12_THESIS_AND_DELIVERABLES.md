@@ -38,7 +38,7 @@ An academic BTP report covering:
    - Overall bound: O(m²·A·log m·log Δw + (k_drop+1)·T_pass)
 
 7. **Experimental Validation** (§7)
-   - Ratio: 2105/1240 = 1.698 against best known, 1.999 against lower bound
+   - Ratio: 2145/1238 = 1.733 against exact OPT
    - Comparison with heuristics
    - Demodulation occupancy: peak 8/8
    - Radio energy analysis and drop behaviour
@@ -77,7 +77,7 @@ An academic BTP report covering:
 | Packets scheduled | 224 (100%) | 80 (35.71%) |
 | Packets dropped | 0 | 144 (64.29%) |
 | Timeline calendar span | 90,150 ms | 90,088 ms |
-| Machine load makespan | **2,105 ms** | 864 ms |
+| Machine load makespan | **2,145 ms** | 848 ms |
 | Peak concurrent demod | 8 / 8 | 8 / 8 |
 | Scheduler execution time | ~0.5–0.8 s | ~2 s |
 
@@ -85,12 +85,12 @@ An academic BTP report covering:
 | Metric | Value | Context |
 |---|---|---|
 | Workload | 224 packets | All packets across 48 machines |
-| Critical threshold $w^*$ | 1,053 ms | $\text{OPT} \ge 1{,}053$ ms |
-| 2-Approx makespan | **2,105 ms** | All machines $\le 2w^*$ |
+| Critical threshold $w^*$ | 1,075 ms | $\text{OPT} \ge 1{,}075$ ms |
+| 2-Approx makespan | **2,145 ms** | All machines $\le 2w^*$ |
 | Best ILP solution found | **1,240 ms** | Not proven optimal (60 s limit) |
-| **Ratio** | **1.698** to best known, **1.999** to lower bound | |
+| **Ratio** | **1.733** to exact OPT | |
 | Best heuristic | 1,323 ms (Max-Min) | Lower makespan than the 2-approximation |
-| **Total radio energy (2-Approx)** | **5,922.7 mJ** | Lowest of all five algorithms |
+| **Total radio energy (2-Approx)** | **5,894.3 mJ** | Lowest of all five algorithms |
 | Baseline energy overhead | +12.0% to +25.9% | Heuristics use higher SFs to lower makespan |
 | Hardness lower bound | 3/2 (1.50×) | Lenstra, Shmoys & Tardos (1990), unless P = NP |
 

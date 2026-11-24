@@ -184,15 +184,8 @@ When running `main.py --ilp`, the scheduler produces structured console output (
   Scheduled    : 224/224
   Dropped      : 0
   Makespan     : 90150 ms
-  w* (approx)  : 1053
-  Energy Opt   : 3 downshifts, 120 same-SF rebalances, 22.4 mJ saved (0.4% reduction)
-
-[ILP Solver] Computing OPT for the Phase 1 packets on all machines...
-  Compared Packets    : 224
-  Best Found (no proof): 1240 ms
-  2-Approx Load       : 2105 ms
-  Timeline Span       : 90150 ms
-  Ratio (Load / ILP)  : 1.6976
+  w* (approx)  : 1075
+  Energy Opt   : 88 downshifts, 11 same-SF rebalances, 1456.8 mJ saved (19.8% reduction)
 
 [Validation]
   Per-channel non-preemption : OK
@@ -231,7 +224,7 @@ The machine load must not exceed 2w*, and w* ≤ OPT of the packets in the last 
 ```
 C_max_mach ≤ 2w* ≤ 2 · OPT(J_P1)
 ```
-Default run: 2,105 ≤ 2 × 1,053. On random small instances, `tests/test_scheduler.py` checks this against exhaustive search.
+Default run: 2,145 ≤ 2 × 1,075. On random small instances, `tests/test_scheduler.py` checks this against exhaustive search.
 
 ---
 
@@ -243,11 +236,11 @@ It is essential to understand the distinction between the two makespan definitio
 Timeline Span:         |--- Packet 1 ---| ... [idle] ... |--- Last packet ---|   -> 90,150 ms
 (Calendar hypercycle)  0                                                H = 100,000 ms
 
-Machine Load Makespan: |== Pkt ==|== Pkt ==| ... |== Pkt ==|                     -> 2,105 ms
+Machine Load Makespan: |== Pkt ==|== Pkt ==| ... |== Pkt ==|                     -> 2,145 ms
 (Accumulated airtime)  0                          busiest machine
 ```
 
-* **Machine Load Makespan (C_max_mach = 2,105 ms):**
-  The total airtime on the busiest machine. The 2-approximation applies to this metric. Binary search shows OPT ≥ w* = 1,053 ms, and the best ILP solution found is 1,240 ms (not proven optimal).
+* **Machine Load Makespan (C_max_mach = 2,145 ms):**
+  The total airtime on the busiest machine. The 2-approximation applies to this metric. Binary search shows OPT ≥ w* = 1,075 ms, and a separate counting certificate gives exact OPT = 1,238 ms for this matrix.
 * **Timeline Calendar Span (C_max_time = 90,150 ms):**
   The latest finish time in the 100-second hypercycle. Packets are released throughout the hypercycle, for example at t = 90 s, so the last ones finish near 90 s.

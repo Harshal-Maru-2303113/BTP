@@ -137,6 +137,12 @@ def check_schedule_validity(
     # ---- Release, deadline, and duplicate checks ---- #
     seen_ids: set = set()
     for e in entries:
+        if not 0 <= e.machine_id < len(machines):
+            errors.append(f"Pkt {e.packet_id}: invalid machine {e.machine_id}")
+        elif (e.sf, e.channel) != (machines[e.machine_id].sf, machines[e.machine_id].channel):
+            errors.append(f"Pkt {e.packet_id}: SF/channel disagrees with assigned machine")
+        if not 0 <= e.start_time < e.finish_time:
+            errors.append(f"Pkt {e.packet_id}: invalid interval [{e.start_time},{e.finish_time})")
         if e.packet_id in seen_ids:
             errors.append(f"Pkt {e.packet_id}: scheduled more than once")
         seen_ids.add(e.packet_id)

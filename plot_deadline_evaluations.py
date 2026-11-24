@@ -120,7 +120,7 @@ def run_experiments(device_counts, base_config):
             results[mode]["data"]["Ours (Cyclic APR-Packing)"]["makespan"].append(cyc_ms)
             results[mode]["apr_stats"]["certified"].append(skips)
             results[mode]["apr_stats"]["simulated"].append(runs)
-            results[mode]["apr_stats"]["total"].append(n)
+            results[mode]["apr_stats"]["total"].append(skips + runs)
 
             # 2. 6 Deadline Baselines
             baseline_res = run_all_deadline_baselines(pkts, machines, P, H_ms, max_demod, E)
@@ -248,10 +248,10 @@ def plot_graphs(results, base_config):
     pct_cert_p = 100.0 * cert_p / np.maximum(1, tot_p)
     pct_sim_p = 100.0 * sim_p / np.maximum(1, tot_p)
 
-    ax1.bar(x, pct_cert_p, width, label="Certified via APR Bound (Simulation Skipped)", color="#2ca02c", edgecolor="black")
+    ax1.bar(x, pct_cert_p, width, label="Constructive admission", color="#2ca02c", edgecolor="black")
     ax1.bar(x, pct_sim_p, width, bottom=pct_cert_p, label="Required Packing Simulation", color="#ff7f0e", edgecolor="black")
     ax1.set_xlabel("Number of End-Devices")
-    ax1.set_ylabel("Percentage of Messages (%)")
+    ax1.set_ylabel("Percentage of Admission Attempts (%)")
     ax1.set_title("(a) Normal Periodic Traffic (Period Mode)")
     ax1.set_xticks(x)
     ax1.set_xticklabels([f"{d} Devs\n(n={p})" for d, p in zip(devs, results["period_mode"]["packet_counts"])], fontsize=9)
@@ -270,10 +270,10 @@ def plot_graphs(results, base_config):
     pct_cert_s = 100.0 * cert_s / np.maximum(1, tot_s)
     pct_sim_s = 100.0 * sim_s / np.maximum(1, tot_s)
 
-    ax2.bar(x, pct_cert_s, width, label="Certified via APR Bound (Simulation Skipped)", color="#2ca02c", edgecolor="black")
+    ax2.bar(x, pct_cert_s, width, label="Constructive admission", color="#2ca02c", edgecolor="black")
     ax2.bar(x, pct_sim_s, width, bottom=pct_cert_s, label="Required Packing Simulation", color="#ff7f0e", edgecolor="black")
     ax2.set_xlabel("Number of End-Devices")
-    ax2.set_ylabel("Percentage of Messages (%)")
+    ax2.set_ylabel("Percentage of Admission Attempts (%)")
     ax2.set_title("(b) Congested Traffic with Deadlines (Stress Mode)")
     ax2.set_xticks(x)
     ax2.set_xticklabels([f"{d} Devs\n(n={p})" for d, p in zip(devs, results["stress_mode"]["packet_counts"])], fontsize=9)
@@ -287,7 +287,7 @@ def plot_graphs(results, base_config):
         if pct_sim_s[i] > 15:
             ax2.text(x[i], pct_cert_s[i] + pct_sim_s[i] / 2, f"{pct_sim_s[i]:.0f}%\n({sim_s[i]})", ha="center", va="center", color="white", fontweight="bold", fontsize=8)
 
-    plt.suptitle("Figure 4: APR Bound Fast-Path Short-Circuit Efficiency", fontsize=13, y=1.02)
+    plt.suptitle("Frame Admission by Method", fontsize=13, y=1.02)
     plt.tight_layout()
     plt.savefig("output/apr_shortcircuit_efficiency.png", bbox_inches="tight")
     plt.close()
@@ -305,7 +305,8 @@ def plot_graphs(results, base_config):
     machines = create_machines(cfg_cycle)
     pkts = generate_packets(cfg_cycle, machines)
     P = compute_toa_matrix(pkts, machines, cfg_cycle)
-    cyc_res = run_cyclic_hypercycle_scheduler(pkts, machines, P, cfg_cycle)
+    energy = compute_energy_matrix(pkts, machines, cfg_cycle, P)
+    cyc_res = run_cyclic_hypercycle_scheduler(pkts, machines, P, cfg_cycle, E_full=energy)
 
     cycles = [c["cycle_index"] for c in cyc_res.cycle_results]
     arrivals = [c["num_arrivals"] for c in cyc_res.cycle_results]
@@ -319,7 +320,7 @@ def plot_graphs(results, base_config):
     ax.bar(cx - 1.5 * cw, arrivals, cw, label="New Arrivals", color="#1f77b4", edgecolor="black")
     ax.bar(cx - 0.5 * cw, carried_in, cw, label="Carried In (Next Hop)", color="#9467bd", edgecolor="black")
     ax.bar(cx + 0.5 * cw, scheduled, cw, label="Scheduled", color="#2ca02c", edgecolor="black")
-    ax.bar(cx + 1.5 * cw, drops, cw, label="Dropped / Expired", color="#d62728", edgecolor="black")
+    ax.bar(cx + 1.5 * cw, drops, cw, label="Unscheduled this frame", color="#d62728", edgecolor="black")
 
     ax.set_xlabel("Minor Cycle Index (tau = 10s)")
     ax.set_ylabel("Packet Count")
@@ -378,11 +379,11 @@ def plot_graphs(results, base_config):
     pct_cert_s = 100.0 * cert_s / np.maximum(1, tot_s)
     pct_sim_s = 100.0 * sim_s / np.maximum(1, tot_s)
 
-    axs[1, 1].bar(x, pct_cert_s, width, label="Certified via APR Bound (Fast Path)", color="#2ca02c", edgecolor="black")
+    axs[1, 1].bar(x, pct_cert_s, width, label="Constructive admission", color="#2ca02c", edgecolor="black")
     axs[1, 1].bar(x, pct_sim_s, width, bottom=pct_cert_s, label="Simulation Fallback Solver", color="#ff7f0e", edgecolor="black")
     axs[1, 1].set_title("(e) APR Fast-Path vs Simulation (Stress)")
     axs[1, 1].set_xlabel("End-Devices")
-    axs[1, 1].set_ylabel("Messages (%)")
+    axs[1, 1].set_ylabel("Admission attempts (%)")
     axs[1, 1].set_xticks(x)
     axs[1, 1].set_xticklabels(devs)
     axs[1, 1].set_ylim(0, 115)
@@ -395,10 +396,13 @@ def plot_graphs(results, base_config):
     P_def = compute_toa_matrix(pkts_def, machines, cfg_def)
     E_def = compute_energy_matrix(pkts_def, machines, cfg_def, P_def)
     base_def = run_all_deadline_baselines(pkts_def, machines, P_def, H_ms, max_demod, E_def)
-    cyc_def = run_cyclic_hypercycle_scheduler(pkts_def, machines, P_def, cfg_def)
+    cyc_def = run_cyclic_hypercycle_scheduler(pkts_def, machines, P_def, cfg_def, E_full=E_def)
 
     algos = list(ALGO_COLORS.keys())
-    mach_loads = [cyc_def.machine_makespan_ms]
+    cyclic_loads = [0] * len(machines)
+    for entry in cyc_def.entries:
+        cyclic_loads[entry.machine_id] += entry.finish_time - entry.start_time
+    mach_loads = [max(cyclic_loads)]
     for b_name in algos[1:]:
         mach_loads.append(base_def[b_name]["result"].machine_makespan_ms)
 
@@ -427,7 +431,7 @@ def plot_graphs(results, base_config):
 
 def main():
     config = load_config("config.json")
-    device_counts = [50, 100, 150, 200, 250, 300]
+    device_counts = [20, 40, 50, 60, 80, 100, 120]
     results = run_experiments(device_counts, config)
 
     # Save raw json results

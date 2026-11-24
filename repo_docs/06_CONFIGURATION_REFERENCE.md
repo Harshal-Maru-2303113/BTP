@@ -57,7 +57,7 @@
         "minor_cycle_durations_s": null,   // null (uniform) or list of variable durations [tau_0, tau_1, ...] summing to H
         "enable_packet_carryover": true,   // Carry dropped packets over to next cycle
         "max_carryover_cycles": 3,         // Max hops a packet can carry over
-        "carryover_priority_boost": 1.5,   // Priority increment per hop to prevent starvation
+        "carryover_priority_boost": 0.0,   // Retained for compatibility; priority is unchanged
         "deadline_mode": "period"          // "period" (D = r + T) or "slack". Applies in all modes, not only cyclic
     }
 }

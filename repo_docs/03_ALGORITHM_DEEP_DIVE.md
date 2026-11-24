@@ -65,7 +65,7 @@
 - Applies moves with $\Delta E > 0$, largest first, updating loads as it goes.
 - Same-SF moves with equal energy level the load when the gain is over 10 ms. They are counted as `rebalance_moves` and save no energy.
 - **Invariant**: every move keeps the target load ≤ $2w^*$, and it lowers the source load, so $\max_k \delta_k \le 2w^* \le 2 \cdot \text{OPT}$.
-- **Effect**: Phase 1 starts each job on its fastest machine, so little is left to save. On the benchmark: 3 downshifts, 120 rebalances, 22.4 mJ saved (0.4%). Greedy moves give no optimality guarantee for energy.
+- **Effect**: Phase 1 can move jobs to higher SFs to balance load. On the benchmark: 88 downshifts, 11 rebalances, 1456.8 mJ saved (19.8%). Greedy moves give no optimality guarantee for energy.
 
 ---
 
@@ -116,8 +116,8 @@ The **segment tree** (`segment_tree.py`) is a max segment tree with lazy propaga
    - When $T_i > \tau_k$, a packet dropped in frame $k$ has valid remaining slack.
    - It is carried over to frame $k+1$ if and only if $t_{k+1} + \min_j p_{ij} \le D_i$, $\text{hops} + 1 \le h_{\max}$, and $t_{k+1} < H$.
    - Packets failing this check are unrecoverable hard drops.
-3. **Priority Escalation**:
-   - Carried packets receive boosted priority: $\Pi'_i = \Pi_i + \text{hops} \cdot \Delta_{\Pi}$ to prevent starvation and bound latency.
+3. **Carryover priority**:
+   - A carried packet keeps its original priority and deadline.
 4. **2-Approximation in Each Frame**:
    - In every minor frame $k$, $C_{\max}^{(k)} \le 2 w_k^* \le 2 \cdot \text{OPT}_k$, where $\text{OPT}_k$ covers the last Phase 1 run in that frame. $C_{\max}^{(k)} \le \tau_k$ comes from the scheduler's drop check, not from the bound.
    - Since frame windows $[t_k, t_{k+1})$ are temporally disjoint, per-channel non-preemption and gateway demodulation occupancy $\Omega(t) \le 8$ hold globally over all $t \in [0, H]$.
@@ -145,19 +145,6 @@ This logarithmic transform converts multiplicative gains into additive costs, en
 
 ---
 
-## Time Complexity Summary
+## Implementation cost
 
-| Component | Complexity |
-|---|---|
-| ToA matrix | O(n·m) |
-| Dijkstra (per Truemper iteration) | O(A·log(n+m)) |
-| Blocking flow (inner loop) | O(m·A) |
-| Truemper (outer loop) | O(m²·A·log m) |
-| Binary search | O(log Δw) calls |
-| **Phase 1 total** | **O(m²·A·log m·log Δw)** |
-| Phase 2 single pass, worst case | O(H + n² + m·n²·log H) |
-| Phase 2 single pass, no congestion or repair | O(H + n² + n·log H) |
-| Phase 3 (k drops) | k × Phase 2 pass |
-| **For fixed m=48** | **O(n·log Δw + (k+1)·(H + n²·log H))** |
-
-log Δw grows with n, and measured Phase 1 time grows with a log-log slope of about 1.7 on the benchmark traffic.
+The Python blocking-flow loop rebuilds live admissible successors after each push. See [the implementation analysis](../upper_bound_proof.md) for the per-phase cost and the distinction from the optimized edge lists in the base paper.

@@ -1,5 +1,5 @@
 """
-Phase 1.5: Energy-Optimal Capacity-Constrained Downshifting.
+Phase 1.5: Greedy capacity-constrained energy reduction.
 
 Optimizes the Phase 1 assignment to minimize total radio energy consumption
 across all packets while strictly maintaining:
@@ -29,7 +29,7 @@ def energy_optimal_downshift(
     H_ms: Optional[int] = None,
 ) -> Tuple[List[int], Dict[str, float]]:
     """
-    Downshift packet assignments to minimize total energy subject to makespan <= 2 * w_star.
+    Downshift packet assignments to reduce total energy subject to makespan <= 2 * w_star.
 
     Parameters
     ----------
@@ -130,7 +130,7 @@ def energy_optimal_downshift(
                 if delta_e > 1e-4:
                     # Significant energy reduction
                     candidate_moves.append((delta_e, i, curr_mach, target_mach, target_p, curr_p))
-                elif abs(delta_e) <= 1e-4 and target_sf == curr_sf:
+                elif delta_e == 0 and target_sf == curr_sf:
                     # Same energy / SF: use as secondary load-leveling if target is significantly less loaded
                     load_reduction = loads[curr_mach] - (loads[target_mach] + target_p)
                     if load_reduction > 10:  # meaningful load balance
@@ -142,6 +142,8 @@ def energy_optimal_downshift(
 
         # Apply non-conflicting moves in this pass
         for delta_e, i, src, dst, dst_p, src_p in candidate_moves:
+            if E[i][src] == E[i][dst] and loads[src] - (loads[dst] + dst_p) <= 10:
+                continue
             # Re-verify capacity constraint dynamically
             if loads[dst] + dst_p <= cap_bound and curr_alpha[i] == src:
                 curr_alpha[i] = dst
