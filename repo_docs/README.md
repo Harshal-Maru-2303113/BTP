@@ -6,6 +6,8 @@ This folder (`repo_docs/`) contains modular, deep-dive documentation covering th
 
 ---
 
+For the slotted single-gateway experiments, start with the [study design and measured results](../output/professor_hyperperiod.md).
+
 ## 📚 Document Index
 
 | # | Document | Description | Key Topics |

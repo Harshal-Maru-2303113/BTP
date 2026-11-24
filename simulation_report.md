@@ -6,7 +6,7 @@
 ### 1. Summary
 
 > [!WARNING]
-> **Partial run.** This run stopped at n = 6,000 because the machine ran low on memory, so sizes up to n = 10,000 are not covered here. To finish it, run `python simulate_scaling.py --runs 10 --workers 6`, which resumes from the checkpoint in `output/large_scale_simulation.json`, then `python plot_scaling_results.py`, then update this report.
+> **Partial run.** This run stopped at n = 6,000 because the machine ran low on memory, so sizes up to n = 10,000 are not covered here. To finish it, run `python simulate_scaling.py --runs 10 --workers 6`, which writes `output/large_scale_simulation.json` and resumes compatible entries matching the base seed, trial count and machine count, then `python plot_scaling_results.py`, then update this report.
 
 `simulate_scaling.py` ran **12 problem sizes** from **n = 100 to n = 6,000 packets**, with **10 seeded trials per size** (120 instances, 600 algorithm runs).
 
@@ -43,19 +43,19 @@ Ratios divide makespan by a **proven lower bound on OPT**, the larger of w\* and
 ### 3. Figures
 
 #### Figure 1: Dashboard (2×2 Overview)
-![Simulation Dashboard](output/simulation_dashboard.png)
+Generated figure: `output/simulation_dashboard.png`.
 
 #### Figure 2: Makespan Scaling Across All 5 Algorithms
-![Overall Makespan Scaling](output/makespan_scaling.png)
+Generated figure: `output/makespan_scaling.png`.
 
 #### Figure 3: Makespan of the Coordinated Schedulers
-![Coordinated Schedulers Makespan](output/makespan_zoom_scaling.png)
+Generated figure: `output/makespan_zoom_scaling.png`.
 
 #### Figure 4: Ratio to the Lower Bound
-![Ratio Scaling](output/ratio_scaling.png)
+Generated figure: `output/ratio_scaling.png`.
 
 #### Figure 5: Runtime (Log-Log Scale)
-![Runtime Scaling](output/runtime_scaling.png)
+Generated figure: `output/runtime_scaling.png`.
 
 ---
 

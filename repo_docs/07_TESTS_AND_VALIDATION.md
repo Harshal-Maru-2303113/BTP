@@ -1,8 +1,8 @@
 # Tests & Validation
 
-## Test Suite (tests/test_scheduler.py)
+## Test suite
 
-39 tests covering unit, integration, regression, energy and cyclic behaviour. Key groups:
+`tests/test_professor_baseline.py` covers the slotted workload and frame model. `tests/test_simulator_entrypoints.py` exercises schedule and statistics output, checkpoint compatibility, and recovery from a failed write. The following groups come from `tests/test_scheduler.py`.
 
 | Group | Tests | What They Verify |
 |---|---|---|

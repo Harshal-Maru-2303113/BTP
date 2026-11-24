@@ -42,3 +42,10 @@ output/*.json
 dist/
 build/
 *.egg-info/
+
+# Compiled documents and presentation navigation
+/main.pdf
+/presentation.pdf
+/output/**/*.pdf
+*.nav
+*.snm

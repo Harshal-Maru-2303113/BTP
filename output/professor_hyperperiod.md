@@ -11,6 +11,12 @@ Each run uses one gateway, eight receivers, eight channels, SF7–SF12, 100-seco
 
 The full-grid period distribution is an experimental choice. Its periods divide 2,000 seconds, so the scheduler can enumerate every release. Streams release synchronously at time zero, and each relative deadline equals its period. Consequently every packet released within the hyperperiod is due by its end. For unrestricted periods the simulation can end with packets still pending. Compare results within each profile because both traffic distribution and observation length can change between profiles.
 
+## Primary unrestricted-period results
+
+The node sweep and the two larger populations together cover 35 cases. The scheduler missed at least one deadline in 13 cases during the first 100 frames. The other 22 cases had no observed miss and their full-cycle outcome remains undetermined. The unrestricted rows in the table above describe the two supplemental populations.
+
+The [retry-window energy sweep](professor_retry_energy.csv), [interference sweep](professor_fault_sweep.csv), [receiver sweep](professor_concurrency.csv) and [minimum-SF shift sweep](professor_rho_sweep.csv) give the seed-level measurements for the other simulation parameters.
+
 ## Full-hyperperiod results
 
 Each run spans 2,000 seconds. All released packets reached their deadline or completed before observation ended. The scheduling column counts whole cases. The other columns give the median of five runs at each node count.

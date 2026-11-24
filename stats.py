@@ -13,7 +13,7 @@ def compute_stats(
     result: ScheduleResult,
     packets: list[Packet],
     machines: list[Machine],
-    _P_full: list[list[int]],
+    P_full: list[list[int]],  # Public keyword retained for existing callers.
     H_ms: int,
     max_demod: int,
     ilp_opt: int | None = None,

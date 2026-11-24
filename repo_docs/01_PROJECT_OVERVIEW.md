@@ -76,7 +76,7 @@ python simulate_scaling.py
 
 ### Dependencies
 
-- **Python 3.8+**
+- **Python 3.14** was used for the current test suite.
 - **No external packages** required for core simulation
 - **Optional**: `PuLP` plus a solver for ILP comparison, `numpy`/`matplotlib` for plotting, `pytest` for tests
 - See `requirements.txt`

@@ -2,6 +2,26 @@
 
 A combinatorial 2-approximation framework for real-time packet scheduling in LoRaWAN networks. Implements the Gairing–Monien–Woclaw (2007) algorithm adapted to LoRaWAN's physical-layer constraints: multi-SF/multi-channel machines, gateway demodulation limits, and harmonic periodic traffic.
 
+## Running the professor’s single-gateway study
+
+`professor_baseline.py` runs the slotted frame model. The default `main.py` workflow below uses PHY airtimes and its own traffic configuration. From the repository root, install the packages in `requirements.txt`, then run a case with either observation horizon.
+
+```bash
+python professor_baseline.py --nodes 100 --seed 17 --fault-seed 17 --alpha 0.2 --frames 100
+python professor_baseline.py --nodes 100 --seed 17 --fault-seed 17 --alpha 0.2 --period-grid five-period --full-hyperperiod
+```
+
+The first command samples legal integer periods through 1,000 seconds. A miss during observation establishes a failure for that case. A miss-free prefix leaves full-cycle success open. The second command schedules every release in the sampled workload’s exact hyperperiod.
+
+| Experiment | Entry point |
+|---|---|
+| Population and minimum-SF shift | `benchmark_professor_nodes.py`, `benchmark_professor_rho.py` |
+| Gateway concurrency and injected interference | `benchmark_professor_concurrency.py`, `benchmark_professor_faults.py` |
+| Retry windows and radio energy | `benchmark_professor_energy.py` (0, 5, 10 and 15 seconds) |
+| Period grid and observation horizon | `benchmark_professor_hyperperiod.py` |
+
+Saved case results, the SF4 ACK assumption, and utilization band definitions are in the [hyperperiod study](output/professor_hyperperiod.md). The [unrestricted-period cases](output/professor_unrestricted_cases.csv) record the primary experiment.
+
 ## Problem
 
 Schedule **n** real-time LoRa packets across **m = N_ch × N_sf** logical machines (channel × spreading factor pairs) to minimise the maximum machine load (makespan), subject to:
@@ -122,7 +142,7 @@ Of 224 periodic admission attempts, 152 used a constructive schedule and 72 invo
 
 ### Prerequisites
 
-- Python 3.8+ (tests pass on 3.8, 3.12 and 3.14)
+- Python 3.14 was used for the current test suite.
 - No external packages required for core simulation
 - `pip install -r requirements.txt` for tests, plots and the ILP comparison. PuLP needs a solver: PuLP 2.x bundles CBC, and PuLP 4.x needs one installed, such as `pip install highspy`. Without a solver, the code falls back to branch-and-bound.
 
@@ -215,15 +235,9 @@ BTP/
 │   ├── feasibility_certificate.py # Proven lower bound on OPT against H
 │   ├── ilp_solver.py            # PuLP ILP solver with B&B fallback, reports proven or not
 │   └── bruteforce_comparator.py # B&B, naive brute force, lower bound
-├── tests/
-│   └── test_scheduler.py        # 42 unit, integration and regression tests
-├── papers/                      # Downloaded source library:
-│   ├── gairing2007_faster_combinatorial_scheduling.pdf # Our packing algorithm
-│   ├── lenstra1990_approximation_algorithms_scheduling_unrelated_parallel_machines.pdf # APR reference paper
-│   ├── lenstra1990_epfl_lecture_notes.pdf              # Didactic LP rounding notes
-│   └── ... (10 additional LoRaWAN/energy papers & SX1276 datasheet)
-├── main.pdf                     # Compiled thesis report (17 pages, from main.tex)
-├── presentation.pdf             # Compiled Beamer slide deck (14 slides, from presentation.tex)
+├── tests/                       # Scheduler, frame model and CLI regression tests
+├── professor_baseline.py        # Single-gateway slotted frame simulation
+├── main.tex, presentation.tex   # Editable thesis and slides
 └── output/
     ├── comprehensive_evaluation_dashboard.png # Full multi-metric evaluation
     ├── apr_shortcircuit_efficiency.png        # constructive admission frequency
@@ -266,7 +280,7 @@ python run_stress_test.py
 
 ### Deliverable Documents
 
-- `main.pdf`: BTP thesis report (LaTeX source in `main.tex`).
+- [Thesis and slide sources](repo_docs/12_THESIS_AND_DELIVERABLES.md) and local PDF build commands.
 - `upper_bound_proof.md`: Derivation of the 2-approximation upper bound based on Gairing et al. (2007).
 - `baseline_comparison.md`: Detailed baseline analysis and 5-suite stress test results.
 - `input.md`: System input and configuration guide.

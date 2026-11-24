@@ -1,6 +1,6 @@
 # Scaling the LoRaWAN schedulers to 50,000 packets
 
-[Download the seven graphs as a PDF](large_packet_comparison.pdf). Each point is the median over the same three device-population seeds (17, 42, 73). The tables beneath the plots give the endpoint values for all seven algorithms.
+Run `python plot_packet_scaling.py` from the repository root to bundle the seven graphs into a PDF. Each point is the median over the same three device-population seeds (17, 42, 73). The tables beneath the plots give the endpoint values for all seven algorithms.
 
 | Measure | Figure | Interpretation |
 |---|---|---|

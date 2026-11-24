@@ -51,7 +51,9 @@ An academic BTP report covering:
 - `preamble.tex` — packages, macros, formatting
 - `refr.bib` — bibliography (Gairing et al., Semtech, Graham, etc.)
 - `IEEEtran.bst` — IEEE bibliography style
-- `main.pdf` — compiled output
+- `presentation.tex` — Beamer slides
+
+To generate PDFs locally with a LaTeX installation, run `latexmk -pdf main.tex` and `latexmk -pdf presentation.tex` from the repository root.
 
 ---
 
@@ -61,10 +63,10 @@ An academic BTP report covering:
 |---|---|
 | `upper_bound_proof.md` | Proof of the 2-approximation upper bound |
 | `baseline_comparison.md` | Detailed baseline analysis + 5-suite stress test results |
-| `simulation_report.md` | Large-scale simulation results (n=100 to 10,000) |
+| `simulation_report.md` | Recorded large-scale simulation results (n=100 to 6,000) |
 | `input.md` | System input and configuration guide |
 | `output.md` | Output specifications and metric verification |
-| `README.md` | Project overview, architecture diagram, quick start |
+| `README.md` | Project overview, experiment entry points and quick start |
 
 ---
 

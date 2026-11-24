@@ -180,7 +180,7 @@ Sections 6–8 record the earlier implementation and lower bound. The refreshed 
 
 `run_stress_test.py` runs 5 suites. Each cell shows makespan and its ratio to a **proven lower bound on OPT (LB)**. LB is the larger of w\* and the bound from `theoretical_lower_bound`. A ratio is therefore an upper bound on the true ratio to OPT, and a value near 1.00 means nearly optimal.
 
-Full data: [`output/stress_test_results.json`](output/stress_test_results.json)
+Full data: `output/stress_test_results.json`
 
 > [!NOTE]
 > Earlier versions of this document divided by w\* and called the result "× OPT", reporting heuristics at up to 3.31× OPT. That was wrong: w\* can be far below OPT. Those same runs are at most 1.99× LB.
@@ -287,5 +287,5 @@ Findings:
 | [`baselines.py`](baselines.py) | All 4 baseline algorithm implementations |
 | [`run_baseline_comparison.py`](run_baseline_comparison.py) | Single-instance comparison runner with ILP solver |
 | [`run_stress_test.py`](run_stress_test.py) | Multi-input stress test |
-| [`output/baseline_comparison.json`](output/baseline_comparison.json) | Single-instance results JSON |
-| [`output/stress_test_results.json`](output/stress_test_results.json) | 5-suite stress test results JSON |
+| `output/baseline_comparison.json` | Single-instance results JSON |
+| `output/stress_test_results.json` | 5-suite stress test results JSON |

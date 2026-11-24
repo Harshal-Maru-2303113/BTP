@@ -36,6 +36,9 @@ BTP/
 │   ├── ilp_solver.py               # PuLP ILP solver, reports whether optimality was proven
 │   └── bruteforce_comparator.py    # B&B, naive brute force, lower bound
 │
+├── professor_baseline.py           # Slotted single-gateway study
+├── benchmark_professor_*.py        # Experiment sweeps
+├── summarize_professor_*.py        # Results by horizon and offered load
 ├── tests/
 │   └── test_scheduler.py           # Unit, integration and regression tests
 │
@@ -56,7 +59,7 @@ BTP/
 ├── main.tex                        # Full BTP thesis (LaTeX source)
 ├── preamble.tex                    # LaTeX preamble
 ├── refr.bib                        # BibTeX references
-├── main.pdf                        # Compiled thesis PDF
+├── presentation.tex                # Beamer slides
 │
 ├── upper_bound_proof.md            # Complete 2-approximation proof
 ├── baseline_comparison.md          # Detailed baseline analysis

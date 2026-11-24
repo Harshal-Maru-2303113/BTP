@@ -18,6 +18,8 @@ import os
 import random
 import sys
 import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -151,6 +153,18 @@ def evaluate_trial(args: tuple[int, int, int]) -> dict[str, Any]:
     return trial_result
 
 
+def _write_checkpoint(path: Path, data: dict[str, Any]) -> None:
+    """Publish a completed JSON document without truncating the previous checkpoint."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as directory:
+        temporary = Path(directory) / "checkpoint.json"
+        with temporary.open("w", encoding="utf-8") as file:
+            json.dump(data, file, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(path)
+
+
 def run_simulations(
     n_values: list[int],
     num_runs: int = 10,
@@ -180,19 +194,42 @@ def run_simulations(
         "n_values": n_values,
         "num_runs": num_runs,
         "num_machines": NUM_MACHINES,
+        "base_seed": base_seed,
         "results": {},
     }
 
-    # Load existing checkpoint if available
-    if out_file and os.path.exists(out_file):
+    path = Path(out_file) if out_file else None
+    if path is not None and path.exists():
         try:
-            with open(out_file) as f:
-                existing = json.load(f)
-                if "results" in existing and existing.get("num_runs") == num_runs:
-                    aggregated_data["results"] = existing["results"]
-                    print(f"  [Resume] Loaded {len(existing['results'])} checkpoints from {out_file}")
-        except Exception:
-            pass
+            with path.open() as file:
+                existing = json.load(file)
+        except (ValueError, OSError) as exc:
+            print(f"Cannot resume checkpoint {path}: {exc}", file=sys.stderr)
+        else:
+            if (
+                isinstance(existing, dict)
+                and isinstance(existing.get("results"), dict)
+                and all(existing.get(key) == aggregated_data[key]
+                        for key in ("base_seed", "num_runs", "num_machines"))
+            ):
+                for n in n_values:
+                    entry = existing["results"].get(str(n))
+                    if not isinstance(entry, dict) or not isinstance(entry.get("algorithms"), dict):
+                        continue
+                    algorithms = entry["algorithms"]
+                    if all(
+                        isinstance(algorithms.get(algo), dict)
+                        and all(isinstance(algorithms[algo].get(metric), dict)
+                                and {"mean", "std", "min", "max"} <= algorithms[algo][metric].keys()
+                                for metric in ("makespan", "ratio", "runtime"))
+                        for algo in algo_names
+                    ) and {"w_star_mean", "lower_bound_mean"} <= entry.keys():
+                        aggregated_data["results"][str(n)] = entry
+                print(f"  [Resume] Loaded {len(aggregated_data['results'])} checkpoints from {path}")
+                if len(aggregated_data["results"]) == len(set(n_values)) and existing != aggregated_data:
+                    _write_checkpoint(path, aggregated_data)
+            else:
+                print(f"Checkpoint settings or schema differ; recomputing {path}", file=sys.stderr)
 
     ctx = mp.get_context()
 
@@ -249,10 +286,8 @@ def run_simulations(
         elapsed_n = time.time() - t_start_n
 
         # Incremental save to prevent loss on interrupt
-        if out_file:
-            os.makedirs(os.path.dirname(out_file), exist_ok=True)
-            with open(out_file, "w") as f:
-                json.dump(aggregated_data, f, indent=2)
+        if path is not None:
+            _write_checkpoint(path, aggregated_data)
 
         # Concise console log
         approx_ms = n_summary["algorithms"]["2-Approximation"]["makespan"]["mean"]
@@ -273,6 +308,7 @@ def main():
     parser.add_argument("--runs", "-r", type=int, default=10, help="Number of repetitions per n")
     parser.add_argument("--workers", "-w", type=int, default=12, help="Number of CPU worker processes")
     parser.add_argument("--out", "-o", default="output/large_scale_simulation.json", help="Output JSON path")
+    parser.add_argument("--seed", type=int, default=2026, help="Base seed for reproducible trials")
     args = parser.parse_args()
 
     # Dense evaluation grid spanning 100 to 10,000
@@ -282,10 +318,11 @@ def main():
     ]
 
     total_start = time.time()
-    results = run_simulations(
+    run_simulations(
         n_values=n_values,
         num_runs=args.runs,
         num_workers=args.workers,
+        base_seed=args.seed,
         out_file=args.out,
     )
 
