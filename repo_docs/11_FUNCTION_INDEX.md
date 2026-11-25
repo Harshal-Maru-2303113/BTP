@@ -6,10 +6,10 @@
 |---|---|---|
 | `main.py` | `main()` | Full simulation pipeline: config → generate → schedule → validate → output |
 | `run_baseline_comparison.py` | `main()` | Compare all algorithms on single instance |
-| `run_stress_test.py` | `main()` | 5-suite adversarial stress testing |
+| `run_stress_test.py` | `main()` | Deadline traffic stress runner |
 | `simulate_scaling.py` | `main()` | Large-scale simulation n=100 to 10,000 |
 | `plot_scaling_results.py` | `main()` | Generate publication plots from simulation data |
-| `plot_stress_test.py` | `main()` | Generate adversarial bar charts |
+| `plot_stress_test.py` | `main()` | Generate deadline evaluation plots |
 
 ---
 
@@ -97,16 +97,7 @@
 
 ## Baselines
 
-### baselines.py
-| Function | Signature | Returns |
-|---|---|---|
-| `random_assignment` | `(n, m, P, seed)` | `(alpha, makespan)` or `(None, 0)` |
-| `greedy_least_loaded` | `(n, m, P)` | `(alpha, makespan)` or `(None, 0)` |
-| `min_min` | `(n, m, P)` | `(alpha, makespan)` or `(None, 0)` |
-| `max_min` | `(n, m, P)` | `(alpha, makespan)` or `(None, 0)` |
-| `run_all_baselines` | `(n, m, P, seed)` | `dict` of results |
-
----
+The four functions in `baselines.py` are `baseline_first_fit`, `baseline_next_fit`, `baseline_earliest_deadline_first` and `baseline_smallest_sf_first`. Each returns a schedule. `run_all_deadline_baselines` runs all four on the same input.
 
 ## Validation
 

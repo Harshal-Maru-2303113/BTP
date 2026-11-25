@@ -8,7 +8,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-from baselines import DEADLINE_CONSTRAINED_BASELINES, _run_deadline_baseline_scheduler
+from baselines import DEADLINE_CONSTRAINED_BASELINES
 from config_loader import load_config
 from data_structures import INF, Packet
 from lorawan_energy import compute_energy_matrix
@@ -26,7 +26,13 @@ SCENARIOS = {
     "synchronized": (20000, 10000, 8, 8, "aligned", 20000, (10, 20, 30, 50)),
 }
 SEEDS = (17, 42, 73)
-NAMES = ("First-fit", "EDF", "LTF", "STF", "SF-first")
+BASELINE_LABELS = {
+    "First-Fit": "First-Fit (FF-Deadline)",
+    "Next-Fit": "Next-Fit (NF-Deadline)",
+    "EDF": "Earliest Deadline First (EDF)",
+    "SF-Greedy": "Smallest SF First (SF-Greedy)",
+}
+NAMES = tuple(BASELINE_LABELS)
 
 
 def workload(scenario, seed, device_count=1000):
@@ -114,18 +120,9 @@ def compare(task):
     receivers = cfg.gateway.max_concurrent_demodulations
     args = dict(packets=packets, machines=machines, P_full=P, E_full=E)
     runs = {"Cyclic": lambda: run_cyclic_hypercycle_scheduler(**args, config=cfg)}
-    for name, fn in zip(NAMES, DEADLINE_CONSTRAINED_BASELINES.values()):
+    for name, label in BASELINE_LABELS.items():
+        fn = DEADLINE_CONSTRAINED_BASELINES[label]
         runs[name] = lambda fn=fn: fn(**args, H_ms=horizon, max_demod=receivers)
-    runs["Priority EDF"] = lambda: _run_deadline_baseline_scheduler(
-        **args, H_ms=horizon, max_demod=receivers,
-        packet_sort_key=lambda p: (p.deadline, -p.priority, p.release_time, p.id))
-    if pairs:
-        def scarcity_key(p):
-            window = p.deadline - p.release_time
-            options = sum(t <= window for t in P[p.id])
-            return p.release_time, options, p.deadline, -p.priority, p.id
-        runs["Scarcity-first"] = lambda: _run_deadline_baseline_scheduler(
-            **args, H_ms=horizon, max_demod=receivers, packet_sort_key=scarcity_key)
     order = ["Cyclic"] if frame_override else list(runs)
     random.Random(seed).shuffle(order)
     rows = []
@@ -197,7 +194,7 @@ def main():
     if opts.suite == "scaling" and opts.output is None:
         output = Path("output/deadline_packet_scaling.csv")
     with output.open("w", newline="") as file, ProcessPoolExecutor(opts.workers, mp_context=multiprocessing.get_context("fork")) as pool:
-        writer = csv.DictWriter(file, cols, extrasaction="ignore")
+        writer = csv.DictWriter(file, cols, extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
         for rows in pool.map(compare, tasks):
             writer.writerows(rows)

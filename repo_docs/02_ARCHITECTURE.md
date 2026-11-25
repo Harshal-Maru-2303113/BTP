@@ -43,16 +43,15 @@ BTP/
 │   └── test_scheduler.py           # Unit, integration and regression tests
 │
 ├── run_baseline_comparison.py      # Single-instance baseline comparison runner
-├── run_stress_test.py              # 5-suite adversarial stress testing
+├── run_stress_test.py              # Deadline workload stress testing
 ├── simulate_scaling.py             # Large-scale simulation (n=100 to 10,000)
 ├── plot_scaling_results.py         # Publication-quality scaling plots
-├── plot_stress_test.py             # Adversarial worst-case bar charts
+├── plot_stress_test.py             # Deadline evaluation figures
 │
 ├── output/                         # Generated outputs
 │   ├── schedule.json               # Full schedule
 │   ├── stats.json                  # Statistics
 │   ├── baseline_comparison.json
-│   ├── stress_test_results.json
 │   ├── large_scale_simulation.json
 │   └── *.png                       # Generated plots
 │

@@ -22,6 +22,8 @@ The first command samples legal integer periods through 1,000 seconds. A miss du
 
 Saved case results, the SF4 ACK assumption, and utilization band definitions are in the [hyperperiod study](output/professor_hyperperiod.md). The [unrestricted-period cases](output/professor_unrestricted_cases.csv) record the primary experiment.
 
+The brief defines a random minimum-SF workload baseline (ρ = 0). The retry experiment uses no ACK and no retries as its control, then compares 5-, 10-, and 15-second windows. The scheduler comparisons below are additional experiments.
+
 ## Problem
 
 Schedule **n** real-time LoRa packets across **m = N_ch × N_sf** logical machines (channel × spreading factor pairs) to minimise the maximum machine load (makespan), subject to:
@@ -109,30 +111,18 @@ Inductively each appended interval respects its time window and starts after the
 
 Three packets of 4 ms restricted to one of three machines illustrate the error in the former rule. With release zero, deadline and frame length 10 ms, and three receivers, $L=4$ ms. The former test accepted because $2L=8$ ms, although the only usable machine needs 12 ms. Gairing et al., Theorem 3.4, bounds assignment load against the optimum. It supplies no deadline admission test.
 
-## Baseline Comparison: 5 Physical Deadline-Constrained Algorithms
+## Supplemental scheduler comparison
 
-We evaluate our Cyclic APR-Packing Scheduler against **5 physical deadline-constrained baselines**, all enforcing identical LoRaWAN invariants: release times $s_i \ge r_i$, deadlines $f_i \le D_i$, per-channel non-preemption, and continuous gateway demodulator limit $\Omega(t) \le 8$:
+The cyclic project scheduler is compared with four deadline-aware scheduling policies on the same releases, deadlines, airtimes and receiver limit.
 
-| # | Baseline Algorithm | Category | Scheduling Logic |
-|:---:|:---|:---|:---|
-| 1 | **First-Fit (FF-Deadline)** | Standard Greedy | Schedules packets in arrival order to the first available channel/slot meeting deadline. |
-| 2 | **Earliest Deadline First (EDF)** | Real-Time Priority | Sorts packets ascending by deadline $D_i$; commits to earliest completing machine. |
-| 3 | **Largest Time First (LTF / LPT)** | Airtime-Aware (Longest) | Sorts descending by ToA ($p_{\max} \to p_{\min}$); packs bottleneck packets first. |
-| 4 | **Shortest Time First (STF / SPT)** | Throughput-Maximizing | Sorts ascending by ToA ($p_{\min} \to p_{\max}$); packs short SF7 packets first. |
-| 5 | **Smallest SF First (SF-Greedy)** | Energy-Aware | Constrains search space strictly to SF7 $\to$ SF12 in ascending order. |
+| Baseline | Packet and machine selection |
+|---|---|
+| First-Fit | Process releases in order and scan eligible machines from the beginning for each packet. |
+| Next-Fit | Process releases in order and resume the circular scan at the last successful machine. Wrap once, and keep the cursor when a packet is dropped. |
+| Earliest Deadline First (EDF) | Process earlier deadlines first and select the feasible machine with the earliest completion. |
+| SF-Greedy | Process earlier deadlines first and try machines in increasing spreading factor, then channel order. |
 
-### Evaluation Results ($n=224$ packets, $m=48$ machines, $H=100\text{ s}$)
-
-| Algorithm | PDR (%) | Sched / Total | Makespan (ms) | Energy (mJ) | Time (s) |
-|:---|:---:|:---:|:---:|:---:|:---:|
-| **Ours (Cyclic APR-Packing)** | **100.0%** | **224 / 224** | **90,124** | **5,893.6** | **1.1324** |
-| First-Fit (FF-Deadline) | 100.0% | 224 / 224 | 90,692 | 5,819.6 | 0.0051 |
-| Earliest Deadline First (EDF) | 100.0% | 224 / 224 | 90,150 | 5,819.6 | 0.0197 |
-| Largest Time First (LTF / LPT) | 100.0% | 224 / 224 | 90,124 | 5,819.6 | 0.0156 |
-| Shortest Time First (STF / SPT) | 100.0% | 224 / 224 | 90,150 | 5,819.6 | 0.0163 |
-| Smallest SF First (SF-Greedy) | 100.0% | 224 / 224 | 90,692 | 5,819.6 | 0.0040 |
-
-Of 224 periodic admission attempts, 152 used a constructive schedule and 72 invoked full packing. In the tight-deadline run at the same device count, the scheduler delivered 136 of 224 packets (60.71%). EDF delivered the same count with the same modeled energy. Runtime is a host measurement. These experiments measure scheduled packets and modeled energy. They do not measure radio reception or battery lifetime.
+See the [comparison protocol](baseline_comparison.md) and [deadline dashboard](output/comprehensive_evaluation_dashboard.png).
 
 ## Stress tests at 10,000 packets
 
@@ -241,8 +231,6 @@ BTP/
 └── output/
     ├── comprehensive_evaluation_dashboard.png # Full multi-metric evaluation
     ├── apr_shortcircuit_efficiency.png        # constructive admission frequency
-    ├── deadline_baselines_pdr_comparison.png   # PDR vs. 5 baselines
-    ├── deadline_baselines_energy_comparison.png# Energy vs. 5 baselines
     ├── schedule.json                          # Generated schedule
     └── stats.json                             # Generated statistics
 ```
@@ -259,30 +247,13 @@ BTP/
 
 ## Baseline Comparison and Stress Testing
 
-We evaluate the combinatorial 2-approximation against four standard baseline heuristics from the scheduling literature:
-1. **Random Assignment** — Random feasible machine. Measures load only; it has no collision model
-2. **Greedy Least-Loaded** — Earliest completion in input order, after Graham (1966) list scheduling
-3. **Min-Min Heuristic** — Ibarra & Kim (1977)
-4. **Max-Min Heuristic** — Ibarra & Kim (1977)
-
-### Running Comparisons
-
-```bash
-# Run baseline comparison on the default benchmark instance
-python run_baseline_comparison.py
-
-# Run with ILP solver comparison
-python run_baseline_comparison.py --ilp
-
-# Run multi-suite stress testing across 5 adversarial benchmark suites
-python run_stress_test.py
-```
+Run the default comparison with `python run_baseline_comparison.py`. Use `python benchmark_deadline_stress.py --suite traffic` for stress workloads. The [scaling report](simulation_report.md) covers the machine-load study.
 
 ### Deliverable Documents
 
 - [Thesis and slide sources](repo_docs/12_THESIS_AND_DELIVERABLES.md) and local PDF build commands.
 - `upper_bound_proof.md`: Derivation of the 2-approximation upper bound based on Gairing et al. (2007).
-- `baseline_comparison.md`: Detailed baseline analysis and 5-suite stress test results.
+- `baseline_comparison.md`: Deadline-aware baseline comparison.
 - `input.md`: System input and configuration guide.
 - `output.md`: Output specifications and metric verification guide.
 

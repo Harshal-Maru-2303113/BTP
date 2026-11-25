@@ -13,7 +13,7 @@ The full-grid period distribution is an experimental choice. Its periods divide 
 
 ## Primary unrestricted-period results
 
-The node sweep and the two larger populations together cover 35 cases. The scheduler missed at least one deadline in 13 cases during the first 100 frames. The other 22 cases had no observed miss and their full-cycle outcome remains undetermined. The unrestricted rows in the table above describe the two supplemental populations.
+The node sweep and the two larger populations together cover 35 cases. The [offered-load summary](professor_utilization_bands.csv) groups all 35 after generation. Of the cases below low, low, medium and high utilization, respectively, 6/6, 16/19, 0/5 and 0/5 completed observation without a scheduling miss. The scheduler missed at least one deadline in 13 cases during the first 100 frames. The other 22 cases had no observed miss and their full-cycle outcome remains undetermined. The unrestricted rows in the table above describe the two supplemental populations.
 
 The [retry-window energy sweep](professor_retry_energy.csv), [interference sweep](professor_fault_sweep.csv), [receiver sweep](professor_concurrency.csv) and [minimum-SF shift sweep](professor_rho_sweep.csv) give the seed-level measurements for the other simulation parameters.
 

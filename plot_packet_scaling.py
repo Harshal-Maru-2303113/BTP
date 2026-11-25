@@ -18,19 +18,11 @@ from benchmark_deadline_stress import NAMES, SEEDS
 OUTPUT = Path("output/packet_scaling")
 COUNTS = [1000, 5000, 10000, 20000, 50000]
 SCENARIOS = {"alarm_groups": "Grouped alarms", "large_payload": "Large payload bursts"}
-ALGORITHMS = ["Cyclic", "Priority EDF", *NAMES]
-LABELS = [
-    "Cyclic (ours)",
-    "Priority EDF",
-    "First-fit",
-    "EDF",
-    "Longest first",
-    "Shortest first",
-    "Lowest SF",
-]
-COLORS = ["#006c65", "#3445a3", "#b96512", "#5086ac", "#a54366", "#78783d", "#63566e"]
-MARKERS = ["o", "^", "s", "D", "v", "P", "X"]
-STYLES = ["-", "--", "-.", ":", "--", "-.", ":"]
+ALGORITHMS = ["Cyclic", *NAMES]
+LABELS = ["Cyclic (ours)", *NAMES]
+COLORS = ["#006c65", "#b96512", "#3445a3", "#5086ac", "#63566e"]
+MARKERS = ["o", "s", "^", "D", "X"]
+STYLES = ["-", "-.", "--", ":", "-."]
 # Chart titles, axis labels, source columns, conversion factors and numeric precision.
 METRICS = [
     (
@@ -201,7 +193,7 @@ def main() -> None:
             for j, name in enumerate(SCENARIOS.values()):
                 fig.text(0.04, 0.117 - j * 0.046, name, fontsize=9)
             for i, label in enumerate(LABELS):
-                x = 0.25 + i * 0.108
+                x = 0.25 + i * 0.158
                 fig.add_artist(
                     Line2D(
                         [x - 0.022, x, x + 0.022],

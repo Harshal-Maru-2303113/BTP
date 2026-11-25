@@ -28,10 +28,19 @@ def main() -> None:
     output = Path("output")
     with (output / "professor_node_sweep.csv").open(newline="") as source:
         rows = list(csv.DictReader(source))
-    expected = {(n, s) for n in NODES for s in SEEDS}
+    with (output / "professor_hyperperiod.csv").open(newline="") as source:
+        for row in csv.DictReader(source):
+            if row["profile"] == "unrestricted":
+                rows.append({
+                    **row,
+                    "unscheduled_expired": row["expired"],
+                    "occupied_pct": row["occupancy_pct"],
+                    "delivery_pct": row["delivered_pct"],
+                })
+    expected = {(n, s) for n in (*NODES, 750, 1000) for s in SEEDS}
     observed = {(int(r["nodes"]), int(r["seed"])) for r in rows}
     if observed != expected or len(rows) != len(expected):
-        msg = "Expected one primary node-sweep case per node count and seed"
+        msg = "Expected one unrestricted case per node count and seed"
         raise ValueError(msg)
     summary = []
     for band in BANDS:

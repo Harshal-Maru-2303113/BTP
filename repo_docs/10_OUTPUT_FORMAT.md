@@ -53,25 +53,9 @@ Sections:
 10. **`timing`**: toa_computation_s, scheduling_s
 
 ### output/baseline_comparison.json
-Algorithm comparison results with makespans, times, the proven lower bound and, with `--ilp`, the ILP value and whether it is proven.
+The comparison records the cyclic scheduler and four deadline-aware baselines. See the [comparison protocol](../baseline_comparison.md) for metrics.
 
-### output/stress_test_results.json
-5 suites of benchmark results, with `lower_bound` and `ratio_to_lb` for each algorithm.
-
-### output/large_scale_simulation.json
-Aggregated statistics per problem size with 10 trials each. The current file is a partial run up to n=6,000.
-
-### output/*.png
-Publication-quality plots:
-- `makespan_scaling.png` — all 5 algorithms
-- `makespan_zoom_scaling.png` — coordinated schedulers only
-- `ratio_scaling.png` — makespan over a proven lower bound on OPT
-- `runtime_scaling.png` — log-log execution time
-- `simulation_dashboard.png` — 2×2 composite
-- `adversarial_min_min_failure.png` — Suite 3 bar chart
-- `adversarial_unrelated_failure.png` — Suite 5 bar chart
-
----
+The [scaling report](../simulation_report.md) describes machine-load outputs. The [stress study](../deadline_stress_study.md) links the deadline-aware CSVs and figures.
 
 ## Console Output (main.py)
 

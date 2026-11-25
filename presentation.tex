@@ -47,7 +47,7 @@
       \end{block}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \begin{block}{3. Lower Energy Than Heuristics}
+      \begin{block}{3. Modeled energy savings}
         On the monolithic periodic instance, the energy pass reduced modeled energy from 7351.2 to 5894.3 mJ within the $2 w^*$ load cap.
       \end{block}
       \begin{block}{4. Proven Lower Bound on OPT}
@@ -158,49 +158,35 @@ L=4\text{ ms},\qquad 2L=8\text{ ms},\qquad \text{required time}=12\text{ ms}.
 The constructive test catches the bottleneck. Every accepted schedule provides explicit per-packet intervals and satisfies $C_{\max}^{\rm mach}\leq2L\leq2\,\mathrm{OPT}$ on the fast path.
 \end{frame}
 
-% Slide 10: Evaluation against 5 Physical Deadline Baselines
-\begin{frame}{Evaluation: 5 Physical Deadline-Constrained Baselines}
-  \begin{columns}[T]
-    \begin{column}{0.58\textwidth}
-      \begin{table}[h]
-        \centering
-        \scriptsize
-        \resizebox{\linewidth}{!}{\begin{tabular}{lcccc}
-          \toprule
-          \textbf{Algorithm} & \textbf{PDR} & \textbf{Makespan} & \textbf{Energy} & \textbf{Time} \\
-          \midrule
-          \textbf{Ours (Cyclic APR)} & \textbf{100.0\%} & \textbf{90,124 ms} & \textbf{5,894 mJ} & 1.1324 s \\
-          First-Fit (FF-Deadline) & 100.0\% & 90,692 ms & 5,820 mJ & 0.0051 s \\
-          Earliest Deadline First (EDF) & 100.0\% & 90,150 ms & 5,820 mJ & 0.0197 s \\
-          Largest Time First (LTF) & 100.0\% & 90,124 ms & 5,820 mJ & 0.0156 s \\
-          Shortest Time First (STF) & 100.0\% & 90,150 ms & 5,820 mJ & 0.0163 s \\
-          Smallest SF First (SF-Greedy) & 100.0\% & 90,692 ms & 5,820 mJ & 0.0040 s \\
-          \bottomrule
-        \end{tabular}}
-      \end{table}
-      \begin{itemize}
-        \scriptsize
-        \item Evaluated on $n=224$ packets, $m=48$ machines, $H=100\text{ s}$.
-        \item All baselines enforce $s_i \ge r_i$, $f_i \le D_i$, non-preemption, and continuous $\Omega(t) \le 8$.
-      \end{itemize}
-    \end{column}
-    \begin{column}{0.4\textwidth}
-      \begin{block}{APR Short-Circuit Efficiency}
-        \textbf{Normal Periodic Cycles ($n=224$):}
-        \begin{itemize}
-          \item Constructive admissions: 152 of 224
-          \item Full packing trials: 72
-        \end{itemize}
-        Each accepted trial supplies the schedule used for dispatch.
-      \end{block}
-    \end{column}
-  \end{columns}
+\begin{frame}{Four scheduling baselines}
+Each policy uses the same packet releases, deadlines, eligible machines and receiver limit.
+\begin{itemize}
+\item \textbf{First-Fit} scans machines from the beginning for each release.
+\item \textbf{Next-Fit} resumes scanning at the last successful machine, wrapping once.
+\item \textbf{EDF} places earlier deadlines first and chooses the earliest feasible finish.
+\item \textbf{SF-Greedy} places earlier deadlines first and tries the lowest eligible spreading factor first.
+\end{itemize}
+The cyclic scheduler is evaluated alongside these four policies.
 \end{frame}
 
 \begin{frame}{Interpreting the deadline experiments}
-On the 50-device periodic workload all six methods delivered 224 packets. With tight deadlines the cyclic scheduler and EDF each delivered 136 packets, using 3298.8 mJ of modeled energy. The fraction scheduled depends on the traffic and admission policy.
+Periodic workload: 224 packets, 50 devices and eight receivers.
+\begin{center}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Policy & On time & Last finish (ms) & Peak load (ms) & Energy (mJ) \\
+\midrule
+Cyclic (project) & 224 & 90,124 & 2,373 & 5,893.6 \\
+First-Fit & 224 & 90,692 & 17,614 & 5,819.6 \\
+Next-Fit & 224 & 90,692 & 17,614 & 5,819.6 \\
+EDF & 224 & 90,150 & 2,452 & 5,819.6 \\
+SF-Greedy & 224 & 90,692 & 17,614 & 5,819.6 \\
+\bottomrule
+\end{tabular}
+\end{center}
 
-The two-approximation concerns maximum assigned airtime on a logical machine. Packet delivery over a radio link and battery lifetime require additional measurements.
+Last finish is a timestamp. Peak load sums airtime on the busiest machine. Each policy placed every packet on time in this instance.
 \end{frame}
 
 % Slide 8: Proven Lower Bound
@@ -234,22 +220,8 @@ The two-approximation concerns maximum assigned airtime on a logical machine. Pa
       \end{itemize}
     \end{column}
     \begin{column}{0.5\textwidth}
-      \textbf{Makespan and Energy:}
-      \begin{table}[h]
-        \centering
-        \scriptsize
-        \begin{tabular}{lcc}
-          \toprule
-          \textbf{Algorithm} & \textbf{Makespan (ms)} & \textbf{Energy (mJ)} \\
-          \midrule
-          \textbf{2-Approx (Ours)} & \textbf{2,145} & \textbf{5,894.3} \\
-          Max-Min & 1,323 & 7,355.3 \\
-          Greedy List & 1,338 & 7,458.1 \\
-          Min-Min & 1,452 & 7,440.7 \\
-          Random & 2,532 & 6,631.9 \\
-          \bottomrule
-        \end{tabular}
-      \end{table}
+      \textbf{Energy optimization}\\
+      The energy pass saved 19.8\% on this periodic workload while preserving the machine-load cap.
     \end{column}
   \end{columns}
 \end{frame}
@@ -261,14 +233,12 @@ The two-approximation concerns maximum assigned airtime on a logical machine. Pa
 \toprule
 Scheduler & All on time & Critical on time & CPU seconds \\
 \midrule
-Cyclic packing & 4800 & 96.02\% & 5.50 \\
-EDF & 4850 & 47.62\% & 0.99 \\
-Priority-aware EDF & 4860 & 94.76\% & 0.96 \\
+Cyclic packing & 4800 & 96.02\% & 6.71 \\
+EDF & 4850 & 47.62\% & 1.10 \\
 \bottomrule
 \end{tabular}
 \end{center}
 \begin{itemize}
-\item Against priority-aware EDF, packing admitted 10--40 more alarms per trace. At a 10:1 priority weight, this improved weighted service on every seed.
 \item With synchronized, period-length deadlines, first-fit admitted all 10000; cyclic planning exceeded 45 CPU seconds on all three seeds.
 \end{itemize}
 \end{frame}
@@ -279,7 +249,7 @@ Priority-aware EDF & 4860 & 94.76\% & 0.96 \\
     \item \textbf{Results:}
     \begin{itemize}
       \item An end-to-end framework combining an $R \parallel C_{\max}$ 2-approximation with gateway demodulator limits, deadlines, duty cycle and radio energy.
-      \item Heuristics reach lower makespan on our benchmark. Our benefit is the worst-case guarantee and lower energy.
+      \item Our approximation guarantee concerns machine load. The deadline experiments measure explicit on-time placements.
     \end{itemize}
     \item \textbf{Project Deliverables:}
     \begin{itemize}

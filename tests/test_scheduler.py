@@ -1033,8 +1033,8 @@ def test_apr_ratio_check_and_packing_fallback() -> None:
     assert ratio_heavy > 1.0
 
 
-def test_all_five_deadline_constrained_baselines_validity() -> None:
-    """Verify all 5 deadline-constrained baselines produce valid schedules meeting all physical invariants."""
+def test_all_four_deadline_constrained_baselines_validity() -> None:
+    """Verify all four deadline-constrained baselines produce valid schedules meeting all physical invariants."""
     config = load_config("config.json")
     machines = create_machines(config)
     packets = generate_packets(config, machines)[:40]  # Subset for fast validation
@@ -1052,7 +1052,12 @@ def test_all_five_deadline_constrained_baselines_validity() -> None:
         E_full=energies,
     )
 
-    assert len(results) == 5, f"Expected 5 baselines, got {len(results)}"
+    assert set(results) == {
+        "First-Fit (FF-Deadline)",
+        "Next-Fit (NF-Deadline)",
+        "Earliest Deadline First (EDF)",
+        "Smallest SF First (SF-Greedy)",
+    }
 
     for name, data in results.items():
         res = data["result"]

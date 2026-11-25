@@ -62,8 +62,8 @@ To generate PDFs locally with a LaTeX installation, run `latexmk -pdf main.tex` 
 | File | Content |
 |---|---|
 | `upper_bound_proof.md` | Proof of the 2-approximation upper bound |
-| `baseline_comparison.md` | Detailed baseline analysis + 5-suite stress test results |
-| `simulation_report.md` | Recorded large-scale simulation results (n=100 to 6,000) |
+| `baseline_comparison.md` | Deadline-aware baseline comparison |
+| `simulation_report.md` | Core assignment scaling study and measured runs at 100 and 250 packets |
 | `input.md` | System input and configuration guide |
 | `output.md` | Output specifications and metric verification |
 | `README.md` | Project overview, experiment entry points and quick start |
@@ -83,7 +83,7 @@ To generate PDFs locally with a LaTeX installation, run `latexmk -pdf main.tex` 
 | Peak concurrent demod | 8 / 8 | 8 / 8 |
 | Scheduler execution time | ~0.5–0.8 s | ~2 s |
 
-### Full Workload Allocation Benchmark (run_baseline_comparison.py)
+### Full Workload Allocation Benchmark (monolithic scheduler)
 | Metric | Value | Context |
 |---|---|---|
 | Workload | 224 packets | All packets across 48 machines |
@@ -91,9 +91,7 @@ To generate PDFs locally with a LaTeX installation, run `latexmk -pdf main.tex` 
 | 2-Approx makespan | **2,145 ms** | All machines $\le 2w^*$ |
 | Best ILP solution found | **1,240 ms** | Not proven optimal (60 s limit) |
 | **Ratio** | **1.733** to exact OPT | |
-| Best heuristic | 1,323 ms (Max-Min) | Lower makespan than the 2-approximation |
-| **Total radio energy (2-Approx)** | **5,894.3 mJ** | Lowest of all five algorithms |
-| Baseline energy overhead | +12.0% to +25.9% | Heuristics use higher SFs to lower makespan |
+| **Total radio energy (2-Approx)** | **5,894.3 mJ** | Monolithic periodic instance |
 | Hardness lower bound | 3/2 (1.50×) | Lenstra, Shmoys & Tardos (1990), unless P = NP |
 
 ---
@@ -105,7 +103,5 @@ To generate PDFs locally with a LaTeX installation, run `latexmk -pdf main.tex` 
 3. **Casals, Mir, Vidal, Gomez (2017)** — "Modeling the Energy Performance of LoRaWAN", Sensors 17(10):2364 (state structure)
 4. **Bouguera et al. (2018)** — "Energy Consumption Model for Sensor Nodes Based on LoRa and LoRaWAN", Sensors 18(7):2104
 5. **Graham (1966)** — List scheduling bounds
-6. **Ibarra & Kim (1977)** — Min-Min, Max-Min heuristics
-7. **Braun et al. (2001)** — Comparison of 11 static heuristics
 8. **Lenstra, Shmoys & Tardos (1990)** — 2-approx via LP rounding; 3/2 hardness lower bound
 

@@ -11,7 +11,7 @@ from benchmark_deadline_stress import NAMES, SCENARIOS, SEEDS
 OFFERED_PACKETS = 10_000
 DEFAULT_PAIR_FRAME_MS = 100
 OUT = Path("output")
-TRAFFIC = ("Cyclic", *NAMES, "Priority EDF")
+TRAFFIC = ("Cyclic", *NAMES)
 
 
 def read_rows(name: str) -> list[dict[str, str]]:
@@ -99,8 +99,8 @@ def main() -> None:
             "",
             "Median count scheduled by deadline. Each competing baseline sees the entire horizon. Only the cyclic scheduler uses minor frames.",
             "",
-            "| One-channel share among second devices | Cyclic 100 ms | Cyclic 200 ms | Cyclic 500 ms | EDF | Priority EDF | Scarcity-first |",
-            "|---|---:|---:|---:|---:|---:|---:|",
+            "| One-channel share among second devices | Cyclic 100 ms | Cyclic 200 ms | Cyclic 500 ms | " + " | ".join(NAMES) + " |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
         ],
     )
     for level in (0, 50, 100):
@@ -109,17 +109,17 @@ def main() -> None:
         ]
         entries += [
             summarize(group(pairs, f"channel_pairs_{level}", a))[0]
-            for a in ("EDF", "Priority EDF", "Scarcity-first")
+            for a in NAMES
         ]
         lines.append("| " + " | ".join([f"{level}%", *entries]) + " |")
     (OUT / "deadline_stress_tables.md").write_text("\n".join(lines) + "\n")
 
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.6), layout="constrained")
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5.8), layout="constrained")
     for s, label, color in [
         ("alarm_groups", "Grouped alarms", "#126b6c"),
         ("large_payload", "Large payloads", "#a54b1f"),
     ]:
-        for a, marker in [("Cyclic", "o"), ("EDF", "s"), ("Priority EDF", "^")]:
+        for a, marker in zip(TRAFFIC, ("o", "s", "^", "D", "X"), strict=True):
             g = group(traffic, s, a)
             x = median(float(r["cpu_s"]) for r in g)
             y = median(100 * int(r["critical"]) / int(r["critical_offered"]) for r in g)
@@ -132,13 +132,16 @@ def main() -> None:
         title="Cost of admitting critical traffic",
         ylim=(0, 108),
     )
-    axes[0].legend(fontsize=8, loc="lower right", frameon=False)
-    for label, color, marker in [
-        ("Cyclic 100 ms / EDF", "#697880", "s"),
-        ("Cyclic 200 ms", "#126b6c", "o"),
-        ("Cyclic 500 ms", "#a54b1f", "^"),
-        ("Scarcity-first", "#61477a", "D"),
-    ]:
+    axes[0].legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.22), ncols=2, frameon=False)
+    for index, (label, color) in enumerate([
+        ("Cyclic 100 ms", "#697880"),
+        ("Cyclic 200 ms", "#126b6c"),
+        ("Cyclic 500 ms", "#a54b1f"),
+        ("First-Fit", "#74598b"),
+        ("Next-Fit", "#3745a0"),
+        ("EDF", "#743553"),
+        ("SF-Greedy", "#849140"),
+    ]):
         levels = (0, 50, 100)
         rates = []
         for level in levels:
@@ -148,15 +151,17 @@ def main() -> None:
             else:
                 g = group(pairs, f"channel_pairs_{level}", label)
             rates.append(median(int(r["scheduled"]) / 100 for r in g))
-        axes[1].plot(levels, rates, color=color, marker=marker, label=label)
+        axes[1].bar([i + (index - 3) * 0.12 for i in range(len(levels))], rates,
+                    width=0.115, color=color, label=label)
     axes[1].set(
         xlabel="Second devices restricted to one channel (%)",
         ylabel="All packets scheduled on time (%)",
-        xticks=(0, 50, 100),
+        xticks=(0, 1, 2),
+        xticklabels=("0", "50", "100"),
         ylim=(0, 108),
         title="Same arrivals, different frame sizes",
     )
-    axes[1].legend(fontsize=8, frameon=False, loc="lower left")
+    axes[1].legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.22), ncols=3, frameon=False)
     for ax in axes:
         ax.grid(axis="y", alpha=0.22)
         ax.spines[["top", "right"]].set_visible(False)

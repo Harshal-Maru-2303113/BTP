@@ -46,18 +46,16 @@ plt.rcParams.update(
 ALGO_COLORS = {
     "Ours (Cyclic APR-Packing)": "#1f77b4",  # Bold Blue
     "First-Fit (FF-Deadline)": "#2ca02c",  # Forest Green
+    "Next-Fit (NF-Deadline)": "#9467bd",
     "Earliest Deadline First (EDF)": "#ff7f0e",  # Bright Orange
-    "Largest Time First (LTF / LPT)": "#d62728",  # Crimson Red
-    "Shortest Time First (STF / SPT)": "#9467bd",  # Royal Purple
     "Smallest SF First (SF-Greedy)": "#17becf",  # Teal Cyan
 }
 
 ALGO_MARKERS = {
     "Ours (Cyclic APR-Packing)": "o",
     "First-Fit (FF-Deadline)": "s",
+    "Next-Fit (NF-Deadline)": "D",
     "Earliest Deadline First (EDF)": "^",
-    "Largest Time First (LTF / LPT)": "D",
-    "Shortest Time First (STF / SPT)": "v",
     "Smallest SF First (SF-Greedy)": "P",
 }
 
@@ -138,7 +136,7 @@ def run_experiments(
             results[mode]["apr_stats"]["simulated"].append(runs)
             results[mode]["apr_stats"]["total"].append(skips + runs)
 
-            # 2. 6 Deadline Baselines
+            # Compare the four deadline-aware baselines
             baseline_res = run_all_deadline_baselines(
                 pkts, machines, airtimes, hypercycle_ms, max_demod, energies,
             )
@@ -178,9 +176,9 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
             markersize=7 if "Ours" in algo else 6,
         )
     ax.set_xlabel("Number of End-Devices (Traffic Load)")
-    ax.set_ylabel("Packet Delivery Ratio (PDR %)")
+    ax.set_ylabel("Packets scheduled on time (%)")
     ax.set_title(
-        "Figure 1: Schedulability & PDR Under Deadline Constraint (Slack Mode)",
+        "Figure 1: On-time scheduling under deadline constraints (Slack Mode)",
     )
     ax.set_xticks(devs)
     ax.set_xticklabels(
@@ -488,9 +486,9 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
             marker=ALGO_MARKERS[algo],
             linewidth=1.8 if "Ours" in algo else 1.2,
         )
-    axs[0, 0].set_title("(a) Schedulability (PDR %) vs Traffic Load")
+    axs[0, 0].set_title("(a) Packets scheduled on time")
     axs[0, 0].set_xlabel("End-Devices")
-    axs[0, 0].set_ylabel("PDR (%)")
+    axs[0, 0].set_ylabel("Scheduled / offered (%)")
     axs[0, 0].grid(visible=True, linestyle="--", alpha=0.5)
 
     # (b) Energy Consumption in Stress Mode with Deadlines
@@ -597,7 +595,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
     ]
 
     colors = [ALGO_COLORS[a] for a in algos]
-    short_names = ["Ours", "FF", "EDF", "LTF", "STF", "SF-Greedy"]
+    short_names = ["Ours", "FF", "NF", "EDF", "SF-Greedy"]
     bx = np.arange(len(algos))
     bars = axs[1, 2].bar(bx, mach_loads, width=0.55, color=colors, edgecolor="black")
     axs[1, 2].set_title("(f) Peak Machine Load Makespan (ms)")

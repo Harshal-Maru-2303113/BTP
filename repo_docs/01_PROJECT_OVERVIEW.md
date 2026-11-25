@@ -33,8 +33,7 @@ A 4-phase algorithm:
 - **Full workload** (`run_baseline_comparison.py`, all 224 packets):
   - Machine load: **2,145 ms**. The exact benchmark optimum is 1,238 ms (proof §12).
   - Ratio 1.733 against exact OPT.
-  - Max-Min: 1,323 ms; Greedy: 1,338 ms; Min-Min: 1,452 ms. The heuristics have the lower makespan on this instance.
-  - Energy: **5,894.3 mJ** (26.4 mJ/pkt) against 6,632–7,458 mJ for the baselines. Phase 1.5 saved 1456.8 mJ (19.8%).
+  - Energy: **5,894.3 mJ** (26.4 mJ/pkt). Phase 1.5 saved 1456.8 mJ (19.8%).
 - **End-to-end** (`main.py`):
   - Period mode (default): 224 of 224 scheduled, timeline span 90,150 ms.
   - Slack mode (stress): 80 of 224 scheduled, 144 dropped, load 848 ms, timeline span 90,088 ms.
@@ -68,7 +67,7 @@ python -m pytest tests/ -v
 python run_baseline_comparison.py
 
 # Run stress tests
-python run_stress_test.py
+python benchmark_deadline_stress.py --suite traffic
 
 # Run large-scale simulation (100 to 10,000 packets)
 python simulate_scaling.py

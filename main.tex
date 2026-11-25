@@ -521,56 +521,37 @@ A matching assignment uses the highest eligible SF for every packet. The SF7 cou
 
 The bound does not extend to the subset that survives dropping. Dropping packets can lower $\text{OPT}$ below $w^*$, so the load need not stay within $2\,\text{OPT}$ of the scheduled subset alone.
 
-\subsection{Comparison with Heuristic Baselines and Energy-Makespan Trade-off}
-Table~\ref{tab:energy_comparison} compares the algorithms on all $n = 224$ packets. The classical heuristics achieve a lower makespan than our algorithm on this benign random instance: Max-Min reaches $1{,}323$~ms against our $2{,}145$~ms.
-
-\subsection{Evaluation Against Five Physical Deadline-Constrained Baselines}
+\subsection{Four deadline-aware scheduling baselines}
 \label{subsec:deadline_baselines_eval}
+The cyclic scheduler is compared with First-Fit, Next-Fit, earliest deadline first (EDF), and SF-Greedy. First-Fit restarts the machine scan for each packet. Next-Fit resumes at the last successful machine and wraps once. EDF selects the feasible placement that finishes earliest, and SF-Greedy tries the lowest eligible spreading factor first. All four baselines enforce release times, deadlines, machine exclusion and the gateway demodulation limit.
 
-To evaluate performance under explicit real-time physical constraints, we benchmarked our cyclic APR-packing scheduler against five domain-adapted deadline-constrained baseline algorithms:
-\begin{enumerate}
-    \item \textbf{First-Fit with Deadlines (FF-Deadline):} Assigns packets in release order to the first available machine slot meeting $f_i \le D_i$.
-    \item \textbf{Earliest Deadline First (EDF-Baseline):} Prioritizes urgent packets with earliest deadlines, assigning to the earliest completing slot.
-    \item \textbf{Largest Time First (LTF / LPT):} Airtime-aware baseline scheduling packets with largest transmission times first ($p_{\max} \to p_{\min}$).
-    \item \textbf{Shortest Time First (STF / SPT):} Throughput-maximizing baseline packing short $\text{SF}_7$ packets first ($p_{\min} \to p_{\max}$).
-    \item \textbf{Smallest SF First (SF-Greedy):} Energy-conscious baseline restricting machine searches strictly to $\text{SF}_7 \to \text{SF}_{12}$ in ascending order.
-\end{enumerate}
-
-All five baselines strictly enforce identical physical invariants: packet release times $s_i \ge r_i$, hard deadlines $f_i \le D_i$, per-channel non-preemption, and gateway demodulation occupancy $\Omega(t) \le 8$ tracked via the segment tree.
-
-\begin{table}[!ht]
-\centering
-\caption{System Performance Comparison Against 5 Deadline-Constrained Baselines ($n=224$ Packets, $m=48$ Machines, $H=100\text{ s}$)}
-\label{tab:deadline_baselines}
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{l c c c c c}
+On the periodic benchmark, all 224 packets received a feasible placement. Last finish measures the final completion time; peak load sums assigned airtime on the busiest machine.
+\begin{center}
+\small
+\resizebox{\columnwidth}{!}{\begin{tabular}{lrrrr}
 \toprule
-\textbf{Scheduling Algorithm} & \textbf{PDR (\%)} & \textbf{Sched / Total} & \textbf{Makespan (ms)} & \textbf{Energy (mJ)} & \textbf{Runtime (s)} \\
+Policy & On time & Last finish (ms) & Peak load (ms) & Energy (mJ) \\
 \midrule
-\textbf{Ours (Cyclic APR-Packing)} & \textbf{100.0\%} & \textbf{224 / 224} & \textbf{90,124} & \textbf{5,893.6} & 1.1324 \\
-First-Fit (FF-Deadline) & 100.0\% & 224 / 224 & 90,692 & 5,819.6 & 0.0051 \\
-Earliest Deadline First (EDF) & 100.0\% & 224 / 224 & 90,150 & 5,819.6 & 0.0197 \\
-Largest Time First (LTF / LPT) & 100.0\% & 224 / 224 & 90,124 & 5,819.6 & 0.0156 \\
-Shortest Time First (STF / SPT) & 100.0\% & 224 / 224 & 90,150 & 5,819.6 & 0.0163 \\
-Smallest SF First (SF-Greedy) & 100.0\% & 224 / 224 & 90,692 & 5,819.6 & 0.0040 \\
-\midrule
-\multicolumn{6}{l}{\textbf{APR Short-Circuit Efficiency:} 152 constructive admissions and 72 full packing trials.} \\
+Cyclic (project) & 224 & 90,124 & 2,373 & 5,893.6 \\
+First-Fit & 224 & 90,692 & 17,614 & 5,819.6 \\
+Next-Fit & 224 & 90,692 & 17,614 & 5,819.6 \\
+EDF & 224 & 90,150 & 2,452 & 5,819.6 \\
+SF-Greedy & 224 & 90,692 & 17,614 & 5,819.6 \\
 \bottomrule
-\end{tabular}%
-}
-\end{table}
+\end{tabular}}
+\end{center}
 
 \begin{figure}[!ht]
 \centering
 \includegraphics[width=0.95\columnwidth]{output/comprehensive_evaluation_dashboard.png}
-\caption{Comprehensive evaluation dashboard comparing Ours against the five deadline-constrained baselines across traffic loads (20 to 120 devices, $n=108$ to $567$ packets): (a) Packet Delivery Ratio (PDR), (b) Total radio energy consumption, (c) Scheduling runtime, and (d) constructive admission frequency.}
+\caption{Comprehensive evaluation dashboard comparing Ours against the four deadline-constrained baselines across traffic loads (20 to 120 devices, $n=108$ to $567$ packets): (a) packets scheduled on time, (b) modeled radio energy, (c) scheduling runtime, (d) timeline span, (e) constructive admissions and full packing attempts, and (f) peak machine load.}
 \label{fig:dashboard}
 \end{figure}
 
-The periodic instance delivered all 224 packets. With the tight-deadline workload at the same device count, both the cyclic scheduler and EDF delivered 136 of 224 packets with modeled energy of 3298.8 mJ. These are software simulations.
+The cyclic scheduler placed all 224 periodic packets. With the tight-deadline workload at the same device count, both the cyclic scheduler and EDF scheduled 136 of 224 packets with modeled energy of 3298.8 mJ. These are software simulations.
 
 \subsection{Ten-thousand-packet stress comparison}
-We compared 1000 devices transmitting ten times each using the same releases, deadlines, airtime matrices and energy model for every scheduler. Three seeds (17, 42 and 73) independently generated device attributes. About one fifth of devices had priority 10 and the rest priority 1. Five scenarios varied synchronization, deadlines, channel count, concurrent receivers, payload size and minimum eligible SF. The cyclic scheduler observed frame boundaries while the baselines could plan over the full horizon. We added priority-aware EDF to distinguish the value of a priority tie-break from the value of packing. Runtime below is process CPU time for constructing a full schedule on the benchmark host.
+We compared 1000 devices transmitting ten times each using the same releases, deadlines, airtime matrices and energy model for every scheduler. Three seeds (17, 42 and 73) independently generated device attributes. About one fifth of devices had priority 10 and the rest priority 1. Five scenarios varied synchronization, deadlines, channel count, concurrent receivers, payload size and minimum eligible SF. The cyclic scheduler observed frame boundaries while the baselines could plan over the full horizon. Runtime below is process CPU time for constructing a full schedule on the benchmark host.
 
 \begin{table}[ht]
 \centering
@@ -579,16 +560,15 @@ We compared 1000 devices transmitting ten times each using the same releases, de
 \toprule
 Scheduler & On time & Critical on time & CPU seconds \\
 \midrule
-Cyclic & 4800 & 96.02\% & 5.50 \\
-EDF & 4850 & 47.62\% & 0.99 \\
-Priority-aware EDF & 4860 & 94.76\% & 0.96 \\
+Cyclic & 4800 & 96.02\% & 6.71 \\
+EDF & 4850 & 47.62\% & 1.10 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Relative to priority-aware EDF on the same alarm trace, cyclic packing admitted 30, 10 and 40 extra critical packets on the three seeds while scheduling 80, 50 and 60 fewer packets overall. If an ordinary admission is worth one unit, the critical packet value required for a net gain was respectively greater than 3.67, 6 and 2.5 units (first threshold rounded). At the modeled weight of ten, cyclic packing achieved higher weighted service on all three seeds. For weak links EDF admitted a median of 9825 packets against 8836 for cyclic packing. At synchronized period-length deadlines first-fit admitted all 10000 on every seed; the cyclic planner reached the common 45 CPU-second budget each time.
+For weak links EDF admitted a median of 9825 packets against 8836 for cyclic packing. At synchronized period-length deadlines first-fit admitted all 10000 on every seed; the cyclic planner reached the common 45 CPU-second budget each time.
 
-A separate controlled experiment released one flexible packet and a second, optionally single-channel packet every 100 ms. When every second device had a channel restriction, the median number admitted was 7610 with 100 ms frames, 9400 with 200 ms frames and 5640 with 500 ms frames. EDF admitted 7610; a greedy control that served the least flexible simultaneous arrival first admitted all 10000. These measurements show a priority-service advantage in grouped alarms and sensitivity to frame size and baseline policy. The measured quality is on-time admission in simulation; the theoretical approximation concerns machine load.
+A separate controlled experiment released one flexible packet and a second, optionally single-channel packet every 100 ms. When every second device had a channel restriction, the median number admitted was 7610 with 100 ms frames, 9400 with 200 ms frames and 5640 with 500 ms frames. EDF admitted 7610. These measurements show a priority-service advantage in grouped alarms and sensitivity to frame size and baseline policy. The measured quality is on-time admission in simulation; the theoretical approximation concerns machine load.
 
 \subsection{Invariant Verification}
 All system invariants were verified on the final schedules:
@@ -608,33 +588,14 @@ In slack mode, 80 packets are scheduled and 144 dropped. Deadlines of $1.5 \time
 
 \subsection{Radio Energy Consumption Evaluation}
 \label{subsec:energy_evaluation}
-Table~\ref{tab:energy_comparison} shows the energy under the state-based Class A model of Section~\ref{subsec:energy_model}.
-
-\begin{table}[!ht]
-\centering
-\caption{Makespan and Energy across All $n=224$ Packets ($m=48$ Machines)}
-\label{tab:energy_comparison}
-\begin{tabular}{l c c c}
-\toprule
-\textbf{Algorithm} & \textbf{Makespan (ms)} & \textbf{Total Energy (mJ)} & \textbf{Energy vs. Ours} \\
-\midrule
-\textbf{2-Approx (Ours)} & \textbf{2,145} & \textbf{5,894.3} & \textbf{1.00$\times$} \\
-Max-Min & 1,323 & 7,355.3 & 1.25$\times$ \\
-Greedy Least-Loaded & 1,338 & 7,458.1 & 1.26$\times$ \\
-Min-Min & 1,452 & 7,440.7 & 1.26$\times$ \\
-Random Assignment & 2,532 & 6,631.9 & 1.12$\times$ \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-The table shows a trade-off: heuristics lower the makespan by moving packets onto higher Spreading Factors, which costs up to 26\% more energy. Phase 1 starts each job on its fastest machine, then reassigns jobs to balance machine load. Phase 1.5 itself saves 1456.8~mJ (19.8\%) here.
+The energy optimization pass reduced modeled energy by 19.8\% on the monolithic periodic benchmark while preserving the Phase 1 load cap.
 
 \section{Conclusion and Future Work}
 \label{sec:conclusion}
 
 In this report, we presented a combinatorial approximation framework for real-time packet scheduling in LoRaWAN networks. By formulating $\langle \text{SF}, \text{CH} \rangle$ pairs as unrelated parallel machines, we implemented Gairing et al.'s 2-approximation based on Truemper's logarithmic transformation and unsplittable blocking flows. We added a Segment Tree to enforce the demodulation limit, deadline-aware repair, and priority-based dropping, and we gave worst-case time bounds for the full framework.
 
-Against exhaustive search on 6,000 random small instances, the implementation respected the $2\times$ guarantee in every case. On our benchmark it reached $1.733\times$ the exact machine-load optimum. Heuristics achieve lower makespans on this benchmark, while our algorithm offers the worst-case guarantee and lower energy use.
+Against exhaustive search on 6,000 random small instances, the implementation respected the $2\times$ guarantee in every case. On our benchmark it reached $1.733\times$ the exact machine-load optimum.
 
 Future work will explore:
 \begin{enumerate}

@@ -37,9 +37,12 @@ def test_checkpoint_respects_seed(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     fresh = run_simulations([6], 1, 1, 2, None)
     key = "2-Approximation"
     assert updated["results"]["6"]["algorithms"][key]["makespan"] == fresh["results"]["6"]["algorithms"][key]["makespan"]
+    assert set(updated["results"]["6"]["algorithms"]) == {key}
     assert json.loads(path.read_text()) == updated
-    del original["base_seed"]
-    path.write_text(json.dumps(original))
+    legacy = json.loads(path.read_text())
+    del legacy["study"]
+    legacy["results"]["6"]["algorithms"][key]["makespan"]["mean"] = -1
+    path.write_text(json.dumps(legacy))
     rebuilt = run_simulations([6], 1, 1, 2, str(path))
     assert rebuilt["results"]["6"]["algorithms"][key]["makespan"] == fresh["results"]["6"]["algorithms"][key]["makespan"]
 

@@ -49,3 +49,7 @@ build/
 /output/**/*.pdf
 *.nav
 *.snm
+
+# Optional standalone views also covered by the deadline comparison dashboard
+/output/deadline_baselines_*_comparison.png
+/output/deadline_baselines_runtime_scaling.png
