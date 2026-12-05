@@ -16,14 +16,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import itertools
 import math
 import time
+from collections.abc import Iterator
 from fractions import Fraction
 
 from approximation.binary_search import find_2approx_assignment
 from approximation.graph_utils import compute_loads
 from config_loader import load_config
-from data_structures import INF
+from data_structures import INF, ScheduleEntry
 from lorawan_toa import compute_cost_matrix, compute_toa_matrix
 from packet_generator import create_machines, generate_packets
+from validator.invariant_checker import check_schedule_validity
 
 
 def naive_bruteforce_makespan(
@@ -133,7 +135,7 @@ def exact_optimal_makespan(
            Two machines j1, j2 with identical column vectors in P (P[i][j1] == P[i][j2] for all i)
            and identical current load (e.g. 0) are isomorphic. Branching on one is lossless.
     """
-    t_start = time.time()
+    t_start = time.monotonic()
     if n == 0:
         return 0, [], 0.0, True
 
@@ -141,7 +143,7 @@ def exact_optimal_makespan(
     for i in range(n):
         finite = [P[i][j] for j in range(m) if P[i][j] < INF]
         if not finite:
-            return INF, [-1] * n, time.time() - t_start, True
+            return INF, [-1] * n, time.monotonic() - t_start, True
         min_toas.append(min(finite))
 
     lb_all = theoretical_lower_bound(n, m, P)
@@ -157,7 +159,7 @@ def exact_optimal_makespan(
 
     # If greedy bound matches theoretical lower bound, it is 100% provably optimal!
     if best_cmax <= lb_all:
-        return best_cmax, best_assignment, time.time() - t_start, True
+        return best_cmax, best_assignment, time.monotonic() - t_start, True
 
     curr_assignment = [-1] * n
     loads = [0] * m
@@ -170,58 +172,47 @@ def exact_optimal_makespan(
     # Column signatures for lossless symmetry breaking
     col_sigs = [tuple(P[i][j] for i in range(n)) for j in range(m)]
 
-    timed_out = False
-
-    def bb(idx: int, current_max_load: int) -> None:
-        nonlocal best_cmax, best_assignment, timed_out
-        if timed_out or (time.time() - t_start) > time_limit_s:
-            timed_out = True
+    def branches(idx: int) -> Iterator[int]:
+        if (sum(loads) + rem_min_sum[idx] + m - 1) // m >= best_cmax:
             return
-
-        if idx == n:
-            if current_max_load < best_cmax:
-                best_cmax = current_max_load
-                best_assignment = list(curr_assignment)
-            return
-
         job = order[idx]
-
-        # Admissible Volume Lower Bound check
-        lb = max(current_max_load, (sum(loads) + rem_min_sum[idx] + m - 1) // m)
-        if lb >= best_cmax:
-            return
-
-        # Candidate machines sorted by prospective load to reach optimal leaf fast
-        candidate_machines = sorted(
-            [j for j in range(m) if P[job][j] < INF],
-            key=lambda j: loads[j] + P[job][j],
-        )
-
-        seen_empty_sigs = set()
-        for j in candidate_machines:
-            if timed_out:
-                break
-            cost = P[job][j]
-            new_load = loads[j] + cost
-            if new_load >= best_cmax:
+        seen_empty = set()
+        for j in sorted(range(m), key=lambda j: loads[j] + P[job][j]):
+            if P[job][j] >= INF or loads[j] + P[job][j] >= best_cmax:
                 continue
-
-            # Exact symmetry breaking on identical column signatures with load 0
-            sig = col_sigs[j]
             if loads[j] == 0:
-                if sig in seen_empty_sigs:
+                if col_sigs[j] in seen_empty:
                     continue
-                seen_empty_sigs.add(sig)
+                seen_empty.add(col_sigs[j])
+            yield j
 
-            loads[j] = new_load
-            curr_assignment[job] = j
-            bb(idx + 1, max(current_max_load, new_load))
-            loads[j] -= cost
-            if timed_out:
-                break
-
-    bb(0, 0)
-    elapsed = time.time() - t_start
+    # One iterator per depth. Restore the parent's load when a subtree finishes.
+    stack = [branches(0)]
+    timed_out = False
+    while stack and best_cmax > lb_all:
+        if time.monotonic() - t_start >= time_limit_s:
+            timed_out = True
+            break
+        depth = len(stack) - 1
+        machine = next(stack[-1], None)
+        if machine is None:
+            stack.pop()
+            if depth:
+                parent = order[depth - 1]
+                loads[curr_assignment[parent]] -= P[parent][curr_assignment[parent]]
+            continue
+        job = order[depth]
+        curr_assignment[job] = machine
+        loads[machine] += P[job][machine]
+        if depth + 1 < n:
+            stack.append(branches(depth + 1))
+            continue
+        makespan = max(loads)
+        if makespan < best_cmax:
+            best_cmax = makespan
+            best_assignment = curr_assignment.copy()
+        loads[machine] -= P[job][machine]
+    elapsed = time.monotonic() - t_start
     return best_cmax, best_assignment, elapsed, not timed_out
 
 
@@ -253,7 +244,7 @@ def verify_bruteforce_soundness(num_trials: int = 25) -> bool:
     return True
 
 
-def run_makespan_comparison_benchmark(config_path: str = "config.json") -> dict:
+def run_makespan_comparison_benchmark(config_path: str = "config.json") -> list[dict]:
     """Run empirical approximation ratio benchmark on multiple instance sizes."""
     config = load_config(config_path)
     machines = create_machines(config)
@@ -267,10 +258,10 @@ def run_makespan_comparison_benchmark(config_path: str = "config.json") -> dict:
     print("=" * 80)
     print("  EMPIRICAL APPROXIMATION RATIO BENCHMARK (Exact OPT vs. 2-Approx)")
     print("=" * 80)
-    print(f"{'N':>4} | {'OPT (ms)':>10} | {'Time OPT':>10} | {'2-Approx (ms)':>14} | {'Time Approx':>12} | {'Ratio':>8} | {'<= 2.0?'} | Proven")
+    print(f"{'N':>4} | {'Best (ms)':>10} | {'Time OPT':>10} | {'2-Approx (ms)':>14} | {'Time Approx':>12} | {'Ratio':>8} | {'<= 2.0?'} | Proven")
     print("-" * 80)
 
-    for n in sizes:
+    for n in sorted({min(size, len(all_packets)) for size in sizes} - {0}):
         packets = all_packets[:n]
         P = compute_toa_matrix(packets, machines, config)
         C = compute_cost_matrix(P, m)
@@ -278,7 +269,7 @@ def run_makespan_comparison_benchmark(config_path: str = "config.json") -> dict:
         # 2-Approximation
         t0 = time.time()
         alpha_approx, _w_star = find_2approx_assignment(
-            n, m, P, C, b, H_ms=config.network.hypercycle_duration_ms,
+            n, m, P, C, b,
         )
         t_approx = time.time() - t0
         cmax_approx = max(compute_loads(n, m, P, alpha_approx))
@@ -287,22 +278,29 @@ def run_makespan_comparison_benchmark(config_path: str = "config.json") -> dict:
         opt_cmax, _alpha_opt, t_opt, proven = exact_optimal_makespan(
             n, m, P, initial_ub=cmax_approx + 1, time_limit_s=30.0,
         )
-        opt_cmax = min(opt_cmax, cmax_approx)  # initial_ub is a bound, not a found solution
+        upper = min(opt_cmax, cmax_approx)
+        lower = upper if proven else theoretical_lower_bound(n, m, P)
+        ratio_lower = cmax_approx / upper
+        ratio_upper = cmax_approx / lower
+        exact_ratio = ratio_lower if proven else None
+        status = cmax_approx <= 2 * upper if proven else None
 
-        ratio = cmax_approx / opt_cmax if opt_cmax > 0 else 1.0
-        is_guaranteed = ratio <= 2.0 + 1e-9
-
-        print(f"{n:4d} | {opt_cmax:10d} | {t_opt:9.4f}s | {cmax_approx:14d} | {t_approx:11.4f}s | {ratio:8.4f} | {'YES' if is_guaranteed else 'NO':>7} | {'yes' if proven else 'time limit'}")
+        ratio_text = f"{exact_ratio:.4f}" if proven else f"[{ratio_lower:.4f}, {ratio_upper:.4f}]"
+        print(f"{n:4d} | {upper:10d} | {t_opt:9.4f}s | {cmax_approx:14d} | {t_approx:11.4f}s | {ratio_text} | {status if proven else 'unknown'} | {'yes' if proven else 'time limit'}")
 
         results.append({
             "n": n,
-            "opt_makespan_ms": opt_cmax,
+            "opt_makespan_ms": upper if proven else None,
+            "incumbent_makespan_ms": upper,
+            "lower_bound_ms": lower,
             "opt_time_s": round(t_opt, 4),
             "approx_makespan_ms": cmax_approx,
             "approx_time_s": round(t_approx, 4),
-            "approx_ratio": round(ratio, 4),
+            "approx_ratio": exact_ratio,
+            "ratio_lower_bound": ratio_lower,
+            "ratio_upper_bound": ratio_upper,
             "opt_proven": proven,
-            "guarantee_satisfied": is_guaranteed,
+            "guarantee_satisfied": status,
         })
 
     print("=" * 80)
@@ -310,40 +308,54 @@ def run_makespan_comparison_benchmark(config_path: str = "config.json") -> dict:
 
 
 def compare_scheduled_packets_opt(config_path: str = "config.json") -> dict:
-    """Compare the machine load in output/schedule.json with a lower bound and the
+    """Compare the configured schedule with a lower bound and the
     best makespan found for the scheduled packets on ALL machines.
 
     The 2-approximation bound holds against OPT of the Phase 1 candidates, so a
     ratio above 2 against this smaller set does not break it when packets dropped.
     """
     import json
-    schedule_path = "output/schedule.json"
+    config = load_config(config_path)
+    schedule_path = config.output.schedule_file
     if not os.path.exists(schedule_path):
-        print("  output/schedule.json not found. Run main.py first.")
+        print(f"  {schedule_path} not found. Run main.py first.")
         return {}
 
     with open(schedule_path) as f:
         sched_data = json.load(f)
 
-    config = load_config(config_path)
     machines = create_machines(config)
     packets = generate_packets(config, machines)
     m = len(machines)
     P_full = compute_toa_matrix(packets, machines, config)
 
     sched_entries = sched_data["schedule"]
-    scheduled_ids = sorted({e["packet_id"] for e in sched_entries})
+    entries = [
+        ScheduleEntry(e["packet_id"], e["machine_id"], e["start_time_ms"],
+                      e["finish_time_ms"], e["deadline_ms"], e["deadline_met"],
+                      e["sf"], e["channel"], e["release_time_ms"])
+        for e in sched_entries
+    ]
+    check_schedule_validity(
+        entries, machines, config.network.hypercycle_duration_ms,
+        config.gateway.max_concurrent_demodulations, packets=packets,
+        P_full=P_full, dropped_packet_ids=sched_data["dropped_packet_ids"],
+    )
+    scheduled_ids = sorted(e.packet_id for e in entries)
     n_sched = len(scheduled_ids)
     P_sched = [list(P_full[pid]) for pid in scheduled_ids]
 
     # Calculate actual machine load makespan from the schedule
     mach_loads = [0] * m
-    for e in sched_entries:
-        mach_loads[e["machine_id"]] += (e["finish_time_ms"] - e["start_time_ms"])
+    for entry in entries:
+        mach_loads[entry.machine_id] += entry.finish_time - entry.start_time
     sched_machine_makespan = max(mach_loads)
 
     lb = theoretical_lower_bound(n_sched, m, P_sched)
     best, _, _t_opt, proven = exact_optimal_makespan(n_sched, m, P_sched, time_limit_s=5.0)
+
+    best = min(best, sched_machine_makespan)  # The checked schedule is an assignment witness.
+    proven = proven or best == lb
 
     print("\n" + "=" * 80)
     print(f"  SCHEDULED PACKETS (N = {n_sched}) BOUND COMPARISON, {m} MACHINES")

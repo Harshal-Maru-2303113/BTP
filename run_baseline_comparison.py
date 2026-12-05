@@ -50,6 +50,7 @@ def main() -> None:
         if config.validation.check_invariants:
             check_schedule_validity(
                 schedule.entries, machines, horizon, config.gateway.max_concurrent_demodulations,
+                packets=packets, P_full=airtimes, dropped_packet_ids=schedule.dropped_packet_ids,
             )
         loads = [0] * len(machines)
         for entry in schedule.entries:

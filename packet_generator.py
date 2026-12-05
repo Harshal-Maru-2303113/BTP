@@ -1,13 +1,13 @@
 """Packet and input generator.
 
-Generates harmonic periodic traffic for the LoRaWAN hypercycle scheduler.
+Generates periodic traffic for the LoRaWAN hypercycle scheduler.
 Each end-device is assigned a random (period, payload_size, priority) tuple,
 and all instances within the hypercycle [0, H) are expanded.
 """
 
 import random
 
-from config_loader import SimConfig
+from config_loader import SimConfig, milliseconds
 from data_structures import Machine, Packet
 from lorawan_toa import packet_toa_ms
 
@@ -32,7 +32,7 @@ def generate_packets(config: SimConfig, machines: list[Machine]) -> list[Packet]
     Workflow
     --------
     1. For each end-device, randomly pick (period, payload_size, priority).
-    2. Verify the period divides H (harmonic constraint). If the duty-cycle
+    2. Verify the period divides H (common-horizon constraint). If the duty-cycle
        limit forbids that period even at the fastest SF, use the next legal one.
     3. Expand instances:  release = k * period, k = 0, 1, …, H/period − 1.
     4. Deadline: release + period ("period" mode) or
@@ -41,10 +41,10 @@ def generate_packets(config: SimConfig, machines: list[Machine]) -> list[Packet]
     rng = random.Random(config.traffic.seed)
     horizon_ms = config.network.hypercycle_duration_ms
 
-    periods_ms = [int(p * 1000) for p in config.traffic.periods_s]
-    # Filter to harmonic periods (must divide H)
-    harmonic_periods = [p for p in periods_ms if horizon_ms % p == 0]
-    if not harmonic_periods:
+    periods_ms = [milliseconds(p) for p in config.traffic.periods_s]
+    # Filter to periods dividing the configured horizon
+    eligible_periods = [p for p in periods_ms if horizon_ms % p == 0]
+    if not eligible_periods:
         msg = (
             f"No period in {periods_ms} divides H = {horizon_ms} ms. "
             "Adjust periods_s or hypercycle_duration_s in config."
@@ -57,7 +57,7 @@ def generate_packets(config: SimConfig, machines: list[Machine]) -> list[Packet]
     pid = 0
 
     for dev in range(config.traffic.num_end_devices):
-        period = rng.choice(harmonic_periods)
+        period = rng.choice(eligible_periods)
         payload = rng.choice(config.traffic.payload_sizes_bytes)
         lo, hi = config.traffic.priority_range
         priority = round(rng.uniform(lo, hi), 2)
@@ -67,11 +67,11 @@ def generate_packets(config: SimConfig, machines: list[Machine]) -> list[Packet]
 
         limit = config.network.duty_cycle_limit
         if limit is not None and min_toa_int > limit * period:
-            legal = [p for p in harmonic_periods if min_toa_int <= limit * p]
+            legal = [p for p in eligible_periods if min_toa_int <= limit * p]
             if not legal:
                 msg = (
                     f"Payload {payload} B ({min_toa_int} ms) breaks duty cycle {limit} "
-                    f"for every period in {harmonic_periods}."
+                    f"for every period in {eligible_periods}."
                 )
                 raise ValueError(
                     msg,

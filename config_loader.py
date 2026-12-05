@@ -5,8 +5,22 @@ of the codebase consumes.
 """
 
 import json
+import math
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
+
+
+def milliseconds(seconds: float) -> int:
+    """Convert a whole number of milliseconds expressed in seconds."""
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float, Decimal)):
+        msg = "Duration must be numeric"
+        raise TypeError(msg)
+    value = Decimal(str(seconds)) * 1000
+    if not value.is_finite() or value != value.to_integral_value():
+        msg = f"Duration must be an exact number of milliseconds: {seconds}"
+        raise ValueError(msg)
+    return int(value)
 
 
 @dataclass
@@ -22,7 +36,7 @@ class NetworkConfig:
 
     def __post_init__(self) -> None:
         """Convert configured seconds to integer milliseconds."""
-        self.hypercycle_duration_ms = int(self.hypercycle_duration_s * 1000)
+        self.hypercycle_duration_ms = milliseconds(self.hypercycle_duration_s)
 
 
 @dataclass
@@ -111,10 +125,10 @@ class CyclicExecutiveConfig:
 
     def __post_init__(self) -> None:
         """Convert configured seconds to integer milliseconds."""
-        self.minor_cycle_duration_ms = round(self.minor_cycle_duration_s * 1000)
+        self.minor_cycle_duration_ms = milliseconds(self.minor_cycle_duration_s)
         if self.minor_cycle_durations_s:
             self.minor_cycle_durations_ms = [
-                round(d * 1000) for d in self.minor_cycle_durations_s
+                milliseconds(d) for d in self.minor_cycle_durations_s
             ]
         else:
             self.minor_cycle_durations_ms = []
@@ -142,7 +156,7 @@ class SimConfig:
         return self.network.num_channels * len(self.network.spreading_factors)
 
 
-def load_config(path: str = "config.json") -> SimConfig:
+def load_config(path: str = "config.json", *, cyclic_override: bool = False) -> SimConfig:
     """Load and validate simulation configuration from a JSON file."""
     if not Path(path).is_file():
         msg = f"Config file not found: {path}"
@@ -219,10 +233,46 @@ def load_config(path: str = "config.json") -> SimConfig:
         ),
     )
 
+    if cyclic_override:
+        config.cyclic_executive.enable_cyclic_mode = True
+    _validate_physical_settings(config)
+    schedule = Path(config.output.schedule_file).resolve()
+    stats = Path(config.output.stats_file).resolve()
+    if schedule == stats or (schedule.exists() and stats.exists() and schedule.samefile(stats)):
+        msg = "Schedule and statistics require distinct output files"
+        raise ValueError(msg)
     _validate_network(config)
     _validate_traffic(config)
     _validate_cycles(config)
     return config
+
+
+def _validate_physical_settings(config: SimConfig) -> None:
+    phy, energy = config.lora_phy, config.energy
+    if phy.low_data_rate_optimize not in ("auto", "on", "off"):
+        msg = "low_data_rate_optimize must be auto, on or off"
+        raise ValueError(msg)
+    flags = (phy.crc_enabled, phy.explicit_header, energy.enable_energy_optimization,
+             config.validation.check_invariants, config.validation.run_ilp_comparison,
+             config.cyclic_executive.enable_cyclic_mode, config.cyclic_executive.enable_packet_carryover)
+    if any(type(value) is not bool for value in flags):
+        msg = "Configuration flags require JSON booleans"
+        raise ValueError(msg)
+    for name, value in vars(energy).items():
+        if name == "enable_energy_optimization":
+            continue
+        if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+            msg = f"{name} requires a finite nonnegative value"
+            raise ValueError(msg)
+    if energy.supply_voltage_v <= 0 or energy.t_rx_s <= 0:
+        msg = "Supply voltage and receive-window duration must be positive"
+        raise ValueError(msg)
+    if type(phy.preamble_symbols) is not int or phy.preamble_symbols <= 0:
+        msg = "preamble_symbols must be a positive integer"
+        raise ValueError(msg)
+    if type(phy.bandwidth_hz) not in (int, float) or not math.isfinite(phy.bandwidth_hz):
+        msg = "bandwidth_hz must be finite"
+        raise ValueError(msg)
 
 
 def _validate_network(config: SimConfig) -> None:
@@ -248,7 +298,7 @@ def _validate_traffic(config: SimConfig) -> None:
     if config.gateway.max_concurrent_demodulations <= 0 or traf.num_end_devices <= 0:
         msg = "Positive demodulator and device counts are required"
         raise ValueError(msg)
-    if not traf.periods_s or any(int(p * 1000) <= 0 for p in traf.periods_s):
+    if not traf.periods_s or any(milliseconds(p) <= 0 for p in traf.periods_s):
         msg = "periods_s must contain positive millisecond periods"
         raise ValueError(msg)
     if not traf.payload_sizes_bytes or any(
@@ -275,7 +325,7 @@ def _validate_cycles(config: SimConfig) -> None:
     if config.toa_mode not in ("real", "synthetic"):
         msg = "toa_mode must be real or synthetic"
         raise ValueError(msg)
-    if phy.bandwidth_hz <= 0 or phy.coding_rate not in range(1, 5):
+    if phy.bandwidth_hz <= 0 or type(phy.coding_rate) is not int or phy.coding_rate not in range(1, 5):
         msg = "A positive bandwidth and coding rate 1 to 4 are required"
         raise ValueError(msg)
     if cyc.enable_cyclic_mode:

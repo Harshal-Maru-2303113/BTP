@@ -22,6 +22,14 @@ class Packet:
     period: int  # ms - repetition period of the parent stream
 
 
+def packets_in_id_order(packets: list[Packet]) -> list[Packet]:
+    """Order a full workload for matrix construction. Subsets reuse its matrices."""
+    ordered = sorted(packets, key=lambda pkt: pkt.id)
+    if any(pkt.id != i for i, pkt in enumerate(ordered)):
+        raise ValueError("Matrix construction requires unique packet IDs 0..n-1; reuse the full matrix for subsets")
+    return ordered
+
+
 @dataclass
 class Machine:
     """A logical communication resource = (SF, Channel) pair."""
@@ -62,7 +70,7 @@ class ScheduleResult:
         0  # Phase 1/1.5 machine load makespan (max sum_i p_ij in ms)
     )
     approx_ratio_w: int = 0  # the w* found by binary search
-    feasible: bool = False
+    feasible: bool = True  # Every offered packet was admitted (including empty input).
     energy_stats: dict = field(default_factory=dict)  # Phase 1.5 energy metrics
     # Packets in the last Phase 1 run: load <= 2 * w* <= 2 * OPT holds for THIS set.
     phase1_packet_ids: list[int] = field(default_factory=list)
@@ -81,6 +89,7 @@ class CyclicScheduleResult(ScheduleResult):
     minor cycles.
     """
 
+    peak_frame_machine_load_ms: int = 0
     recovered_packet_ids: list[int] = field(default_factory=list)
     unrecoverable_dropped_ids: list[int] = field(default_factory=list)
     cycle_results: list[dict] = field(default_factory=list)

@@ -73,7 +73,7 @@ def main():
     print("  LoRaWAN Hypercycle Scheduler Simulation")
     print("=" * 60)
 
-    config = load_config(args.config)
+    config = load_config(args.config, cyclic_override=args.cyclic)
     H_ms = config.network.hypercycle_duration_ms
     max_demod = config.gateway.max_concurrent_demodulations
 
@@ -145,7 +145,7 @@ def main():
                 print(f"    SF{sf}: {toas_for_sf[0]} ms "
                       f"(payload={packets[0].payload_size}B)")
 
-    is_cyclic = args.cyclic or getattr(config.cyclic_executive, "enable_cyclic_mode", False)
+    is_cyclic = config.cyclic_executive.enable_cyclic_mode
     enable_energy = getattr(config.energy, "enable_energy_optimization", True)
 
     # ================================================================ #
@@ -263,11 +263,12 @@ def main():
     # ================================================================ #
     # 6. Validate Schedule                                              #
     # ================================================================ #
-    if config.validation.check_invariants and result.entries:
+    if config.validation.check_invariants:
         print("\n[Validation]")
         try:
             val_info = check_schedule_validity(
-                result.entries, machines, H_ms, max_demod,
+                result.entries, machines, H_ms, max_demod, packets=packets,
+                P_full=P, dropped_packet_ids=result.dropped_packet_ids,
             )
             print("  Per-channel non-preemption : OK")
             print("  Release + deadline + once  : OK")
@@ -314,7 +315,7 @@ def main():
           f"({100.0*result.makespan_ms/max(H_ms,1):.1f}%)")
     print(f"  Machine Load Makespan: {result.machine_makespan_ms} ms")
     if result.energy_stats and "scheduled_energy_mj" in result.energy_stats:
-        print(f"  Total Radio Energy: {result.energy_stats['scheduled_energy_mj']:.1f} mJ "
+        print(f"  Admitted-packet modeled energy: {result.energy_stats['scheduled_energy_mj']:.1f} mJ "
               f"({result.energy_stats['scheduled_energy_mj']/max(len(result.entries), 1):.1f} mJ/pkt)")
     if ilp_opt:
         print(f"  Load / ILP ratio: {result.machine_makespan_ms / ilp_opt:.4f}"

@@ -6,7 +6,7 @@ Computes per-SF, per-channel, and aggregate metrics from the schedule.
 from collections import defaultdict
 from typing import Any
 
-from data_structures import Machine, Packet, ScheduleResult
+from data_structures import CyclicScheduleResult, Machine, Packet, ScheduleResult
 
 
 def compute_stats(
@@ -46,6 +46,9 @@ def compute_stats(
         "feasible": result.feasible,
     }
 
+    if isinstance(result, CyclicScheduleResult):
+        stats["summary"]["peak_frame_machine_load_ms"] = result.peak_frame_machine_load_ms
+
     # ---- ILP / OPT comparison ---- #
     if ilp_opt is not None:
         target_makespan = (
@@ -62,8 +65,9 @@ def compute_stats(
             "compared_packets": len(result.phase1_packet_ids),
             "approx_machine_makespan_ms": target_makespan,
             "timeline_makespan_ms": result.makespan_ms,
-            "empirical_approx_ratio": round(approx_ratio, 4),
-            "ratio_at_most_2": approx_ratio <= 2.0 + 1e-9,
+            "empirical_approx_ratio": round(approx_ratio, 4) if ilp_proven else None,
+            "ratio_to_incumbent": round(approx_ratio, 4),
+            "ratio_at_most_2": approx_ratio <= 2.0 + 1e-9 if ilp_proven else None,
         }
 
     # ---- Per-SF load distribution ---- #
@@ -91,11 +95,23 @@ def compute_stats(
         ch_loads[e.channel] += (e.finish_time - e.start_time)
         ch_counts[e.channel] += 1
 
+    intervals = defaultdict(list)
+    for entry in result.entries:
+        intervals[entry.channel].append((entry.start_time, entry.finish_time))
+    busy_ms = defaultdict(int)
+    for channel, windows in intervals.items():
+        last_end = 0
+        for start, end in sorted(windows):
+            busy_ms[channel] += max(0, end - max(last_end, start))
+            last_end = max(last_end, end)
+
     stats["per_channel"] = {
         ch: {
             "num_packets": ch_counts.get(ch, 0),
             "total_airtime_ms": ch_loads.get(ch, 0),
-            "utilisation_pct": round(
+            "busy_time_ms": busy_ms[ch],
+            "utilisation_pct": round(100.0 * busy_ms[ch] / max(H_ms, 1), 2),
+            "receiver_work_pct": round(
                 100.0 * ch_loads.get(ch, 0) / max(H_ms, 1), 2,
             ),
         }

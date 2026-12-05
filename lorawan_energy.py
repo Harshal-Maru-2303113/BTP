@@ -10,7 +10,7 @@ References:
 
 Key Models:
   - Time-on-Air comes from lorawan_toa (PL = 13 + N_FOpts + N_app).
-  - Multi-state Class A cycle energy:
+  - Abstract per-uplink cost with two fixed receive windows inspired by Class A:
       E_cycle = V * sum(I_state * t_state)
       States: MCU active, Sensor read, Transmit (TX), Wait for RX1, RX1 window,
               Wait for RX2, RX2 window, and Deep Sleep.
@@ -18,7 +18,7 @@ Key Models:
 """
 
 from config_loader import SimConfig
-from data_structures import INF, Machine, Packet
+from data_structures import INF, Machine, Packet, packets_in_id_order
 from lorawan_toa import compute_phy_payload_len, compute_toa_ms
 
 
@@ -35,7 +35,7 @@ def compute_class_a_cycle_energy(
     t_mcu_s: float = 0.05,  # 50 ms MCU processing time
     i_sens: float = 0.003,  # 3 mA sensor active current
     t_sens_s: float = 0.1,  # 100 ms sensor acquisition time
-    t_rx_s: float = 0.03,  # 30 ms RX window (preamble detection)
+    t_rx_s: float = 0.03,  # Nominal cost duration per window.
     fopts_bytes: int = 0,
     bw_hz: float = 125000.0,
     coding_rate: int = 1,
@@ -43,11 +43,20 @@ def compute_class_a_cycle_energy(
     crc_enabled: bool = True,
     explicit_header: bool = True,
     ldr_mode: str = "auto",
+    *,
+    modeled_tx_s: float | None = None,
 ) -> tuple[float, float, float, float]:
-    """Compute Class A transmit time, transmit energy, cycle energy and mean current.
+    """Compute an independent uplink cycle cost with two fixed listening windows.
 
     Currents are in amperes, durations in seconds, voltage in volts, and
     bandwidth in hertz. PHY options have the same meaning as in compute_toa_ms.
+
+    modeled_tx_s supplies the scheduled duration for synthetic airtime. The
+    default uses unrounded PHY airtime. Both listening windows cost t_rx_s
+    regardless of downlink data rate or clock margin. A 30 ms window is
+    shorter than one SF12 symbol at 125 kHz (32.768 ms). Gateway scheduling
+    does not reserve these device states between successive uplinks. When
+    cycles overlap, their summed cost is an abstract per-packet estimate.
 
     Returns
     -------
@@ -58,20 +67,23 @@ def compute_class_a_cycle_energy(
         i_avg_a: Average current draw in Amperes
 
     """
-    pl_phy = compute_phy_payload_len(app_payload_bytes, fopts_bytes)
-    t_tx = (
-        compute_toa_ms(
-            pl_phy,
-            sf,
-            bw_hz,
-            coding_rate,
-            preamble_symbols,
-            crc_enabled,
-            explicit_header,
-            ldr_mode,
+    if modeled_tx_s is None:
+        pl_phy = compute_phy_payload_len(app_payload_bytes, fopts_bytes)
+        t_tx = (
+            compute_toa_ms(
+                pl_phy,
+                sf,
+                bw_hz,
+                coding_rate,
+                preamble_symbols,
+                crc_enabled,
+                explicit_header,
+                ldr_mode,
+            )
+            / 1000.0
         )
-        / 1000.0
-    )
+    else:
+        t_tx = modeled_tx_s
 
     # Class A timeline states:
     # 1. MCU wake & processing
@@ -136,6 +148,7 @@ def compute_energy_matrix(
 ) -> list[list[float]]:
     """Build the packet-by-machine energy matrix.
 
+    Supply the full dense packet ID set in any order. Each row is indexed by ID.
     E[i][j] is the transmission
     cycle energy in millijoules (mJ) consumed by packet i if transmitted on machine j.
 
@@ -163,16 +176,16 @@ def compute_energy_matrix(
     coding_rate = phy.coding_rate
     preamble_symbols = phy.preamble_symbols
 
-    # Cache energy per (payload_size, sf, period_s)
-    cache: dict[tuple[int, int, float], float] = {}
+    cache: dict[tuple[int, int, float, float | None], float] = {}
 
-    for i, pkt in enumerate(packets):
+    for i, pkt in enumerate(packets_in_id_order(packets)):
         period_s = max(1.0, pkt.period / 1000.0)
         for j, mach in enumerate(machines):
             if P[i][j] >= INF:
                 continue
 
-            key = (pkt.payload_size, mach.sf, period_s)
+            modeled_tx_s = P[i][j] / 1000.0 if config.toa_mode == "synthetic" else None
+            key = (pkt.payload_size, mach.sf, period_s, modeled_tx_s)
             if key not in cache:
                 _, _, e_cycle_j, _ = compute_class_a_cycle_energy(
                     app_payload_bytes=pkt.payload_size,
@@ -195,6 +208,7 @@ def compute_energy_matrix(
                     crc_enabled=phy.crc_enabled,
                     explicit_header=phy.explicit_header,
                     ldr_mode=phy.low_data_rate_optimize,
+                    modeled_tx_s=modeled_tx_s,
                 )
                 cache[key] = e_cycle_j * 1000.0  # Convert to millijoules (mJ)
 

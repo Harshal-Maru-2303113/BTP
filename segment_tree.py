@@ -62,12 +62,14 @@ class SegmentTree:
         left_bound: int,
         right_bound: int,
     ) -> int:
-        if right_bound < start or end < left_bound:
-            return 0
         if left_bound <= start and end <= right_bound:
             return self.tree[node]
         self._push_down(node)
         mid = (start + end) // 2
+        if right_bound <= mid:
+            return self._query(2 * node, start, mid, left_bound, right_bound)
+        if left_bound > mid:
+            return self._query(2 * node + 1, mid + 1, end, left_bound, right_bound)
         return max(
             self._query(2 * node, start, mid, left_bound, right_bound),
             self._query(2 * node + 1, mid + 1, end, left_bound, right_bound),
@@ -87,10 +89,10 @@ class SegmentTree:
 
     def range_max(self, l: int, r: int) -> int:
         """Return the maximum value in closed interval [l, r]."""
-        if l > r:
-            return 0
         left = max(l, 0)
         r = min(r, self.n - 1)
+        if left > r:
+            return 0
         return self._query(1, 0, self.n - 1, left, r)
 
     def last_at_least(self, l: int, r: int, value: int) -> int:

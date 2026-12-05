@@ -1,5 +1,6 @@
 """Plot the measured packet-count sweep from benchmark_deadline_stress.py --suite scaling."""
 
+import argparse
 import csv
 from math import isfinite, isnan
 from pathlib import Path
@@ -94,16 +95,16 @@ METRICS = [
 Runs = dict[tuple[str, str, int, int], dict[str, str]]
 
 
-def load_runs() -> Runs:
+def load_runs(filename="deadline_packet_scaling.csv", algorithms=ALGORITHMS) -> Runs:
     """Index measured rows by scenario, algorithm, packet count and seed."""
-    with Path("output/deadline_packet_scaling.csv").open() as source:
+    with (Path("output") / filename).open() as source:
         rows = list(csv.DictReader(source))
     runs = {
         (r["scenario"], r["algorithm"], int(r["offered"]), int(r["seed"])): r
         for r in rows
     }
-    expected = len(SEEDS) * len(COUNTS) * len(ALGORITHMS) * len(SCENARIOS)
-    if len(runs) != len(rows) or len(rows) != expected:
+    expected = {(s, a, n, seed) for s in SCENARIOS for a in algorithms for n in COUNTS for seed in SEEDS}
+    if len(runs) != len(rows) or runs.keys() != expected:
         msg = "Expected one result per algorithm, scenario, seed and packet count"
         raise ValueError(msg)
     return runs
@@ -127,8 +128,40 @@ def points(
     return result
 
 
+def plot_priority_control() -> None:
+    """Show paired admissions under EDF's two tie rules and the cyclic policy."""
+    algorithms = {"Cyclic": "Cyclic", "EDF": "EDF (ID ties)", "EDF-Priority": "EDF (priority ties)"}
+    runs = load_runs("deadline_priority_control.csv", algorithms)
+    fig, axes = plt.subplots(2, 2, figsize=(10, 6.8), sharex=True, sharey="row", layout="constrained")
+    for col, (scenario, title) in enumerate(SCENARIOS.items()):
+        for algorithm, color, marker in zip(algorithms, ("#006c65", "#5086ac", "#b96512"), ("o", "s", "^"), strict=True):
+            for ax, metric in zip(axes[:, col], ("critical", "scheduled"), strict=True):
+                ax.plot(COUNTS, points(runs, scenario, algorithm, metric, 1),
+                        label=algorithms[algorithm], color=color, marker=marker, markerfacecolor="white")
+                ax.grid(axis="y", alpha=0.25)
+        axes[0, col].set_title(title)
+        axes[1, col].set_xlabel("Packets offered")
+        axes[1, col].set_xscale("log")
+        axes[1, col].set_xticks(COUNTS, ["1k", "5k", "10k", "20k", "50k"])
+        axes[1, col].minorticks_off()
+    axes[0, 0].set_ylim(0, 105)
+    axes[1, 0].set_ylim(bottom=0)
+    axes[0, 0].set_ylabel("Critical packets admitted (%)")
+    axes[1, 0].set_ylabel("All packets admitted")
+    axes[0, 0].legend()
+    fig.suptitle("EDF tie-breaking on grouped deadlines\nMedians over paired seeds 17, 42 and 73")
+    OUTPUT.mkdir(exist_ok=True, parents=True)
+    fig.savefig(OUTPUT / "priority_control.png", dpi=180)
+    plt.close(fig)
+
+
 def main() -> None:
     """Generate the benchmark figures."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--priority-control", action="store_true", help="Plot the matched three-policy control")
+    if parser.parse_args().priority_control:
+        plot_priority_control()
+        return
     runs = load_runs()
     OUTPUT.mkdir(exist_ok=True)
     plt.rcParams.update(

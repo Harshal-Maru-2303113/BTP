@@ -17,7 +17,7 @@ Checked invariants
      - Global demod occupancy ≤ max_demod at every instant
 """
 
-from data_structures import INF, REDUCED_COST_TOLERANCE, Machine, ScheduleEntry
+from data_structures import INF, REDUCED_COST_TOLERANCE, Machine, Packet, ScheduleEntry
 
 
 class InvariantError(Exception):
@@ -108,6 +108,10 @@ def check_schedule_validity(
     machines: list[Machine],
     H_ms: int,
     max_demod: int,
+    *,
+    packets: list[Packet] | None = None,
+    P_full: list[list[int]] | None = None,
+    dropped_packet_ids: list[int] | None = None,
 ) -> dict[str, int | bool]:
     """Validate the final schedule against these constraints.
 
@@ -116,6 +120,32 @@ def check_schedule_validity(
     3. Global demod limit.
     """
     errors: list[str] = []
+
+    # Supplying the original workload makes the packet facts independently checkable.
+    if any(x is not None for x in (packets, P_full, dropped_packet_ids)):
+        if packets is None or P_full is None or dropped_packet_ids is None:
+            raise ValueError("Source validation requires packets, P_full and dropped_packet_ids together")
+        offered = {pkt.id: pkt for pkt in packets}
+        if len(offered) != len(packets):
+            errors.append("Duplicate offered packet IDs")
+        scheduled = {e.packet_id for e in entries}
+        dropped = set(dropped_packet_ids)
+        if (len(dropped) != len(dropped_packet_ids) or scheduled & dropped
+                or scheduled | dropped != offered.keys()):
+            errors.append("Scheduled and dropped IDs must partition the offered packets")
+        for e in entries:
+            pkt = offered.get(e.packet_id)
+            if pkt is None:
+                errors.append(f"Unknown scheduled packet {e.packet_id}")
+                continue
+            if e.release_time != pkt.release_time or e.deadline != pkt.deadline:
+                errors.append(f"Pkt {pkt.id}: release or deadline disagrees with offered packet")
+            if not 0 <= pkt.id < len(P_full) or not 0 <= e.machine_id < len(P_full[pkt.id]):
+                errors.append(f"Pkt {pkt.id}: missing processing time")
+                continue
+            duration = P_full[pkt.id][e.machine_id]
+            if duration >= INF or e.finish_time - e.start_time != duration:
+                errors.append(f"Pkt {pkt.id}: ineligible machine or incorrect airtime")
 
     # ---- Per-channel non-preemption ---- #
     by_machine: dict = {}
@@ -157,6 +187,8 @@ def check_schedule_validity(
             errors.append(
                 f"Pkt {e.packet_id}: start {e.start_time} < release {e.release_time}",
             )
+        if e.deadline_met != (e.finish_time <= e.deadline):
+            errors.append(f"Pkt {e.packet_id}: deadline_met disagrees with finish time")
         if e.finish_time > e.deadline:
             errors.append(
                 f"Pkt {e.packet_id}: finish {e.finish_time} > deadline {e.deadline}",

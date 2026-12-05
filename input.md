@@ -119,7 +119,7 @@ The entire simulation is parameterized through `config.json`. Below is the compl
 * **`payload_sizes_bytes`** (`List[int]`, default: `[10, 20, 30, 50]`):
   List of allowable application payload sizes in bytes. Devices sample uniformly from this set.
 * **`periods_s`** (`List[int]`, default: `[10, 20, 50, 100]`):
-  Allowable periodic transmission intervals in seconds. **Must divide H** to satisfy harmonic periodicity.
+  Allowable periodic transmission intervals in seconds. The generator retains only periods that divide the configured horizon H.
 * **`priority_range`** (`[float, float]`, default: `[1, 10]`):
   Interval [Π_min, Π_max] from which device priorities are uniformly sampled. Higher numbers denote higher priority.
 * **`seed`** (`int`, default: `42`):
@@ -277,8 +277,8 @@ Columns are application payload sizes. Values are integer ms after rounding up.
 
 Before execution, the configuration and generated data must satisfy:
 
-1. **Harmonicity Invariant:**
-   `For all T_k in periods_s:  (H_ms % (T_k × 1000)) == 0`  
+1. **Eligible period filter:**
+   `For each retained T_k:  (H_ms % (T_k × 1000)) == 0`
    Periods that do not divide H are ignored. If none is left, generation raises `ValueError`.
 2. **Release and Deadline Invariant:**
    `For all i:  0 ≤ r_i < D_i ≤ H_ms`

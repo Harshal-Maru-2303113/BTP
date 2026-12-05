@@ -22,7 +22,7 @@
 % Presentation Meta
 \title[Real-Time LoRaWAN Scheduling]{LoRaWAN Packet Scheduling with a Machine-Load Approximation Guarantee}
 \subtitle{B.Tech Project Presentation}
-\author{BTP Candidate}
+\author{Harshal Maru}
 \institute[BTP Project]{Department of Computer Science and Engineering}
 \date{\today}
 
@@ -67,22 +67,27 @@
       \item $N_{\text{ch}} = 8$ frequencies $\times$ $N_{\text{sf}} = 6$ quasi-orthogonal Spreading Factors (SF7--SF12) $= 48$ logical channels.
       \item Even if channels appear free, concurrent active transmissions across all channels \textbf{cannot exceed 8}.
     \end{itemize}
-    \item \textbf{Challenge:} How to schedule hundreds of periodic/harmonic packets without exceeding gateway capacity, meeting all deadlines $D_i$, minimizing makespan and radio energy?
+    \item \textbf{Challenge:} How to schedule hundreds of periodic packets without exceeding gateway capacity, meeting all deadlines $D_i$, minimizing makespan and radio energy?
   \end{itemize}
 \end{frame}
 
 % Slide 4: System Architecture & The 4-Phase Pipeline
 \begin{frame}{Algorithmic Framework: 4-Phase Integrated Pipeline}
   \begin{center}
-  \begin{tikzpicture}[node distance=1.2cm, auto, >=stealth, scale=0.85, every node/.style={scale=0.85}]
-    \node [rectangle, draw=primarydark, fill=primarydark!10, text width=2.4cm, text centered, rounded corners, minimum height=1.3cm] (p1) {\textbf{Phase 1: 2-Approx}\\Unsplittable Flow + Truemper Rounding};
-    \node [rectangle, draw=darkgreen, fill=darkgreen!10, text width=2.4cm, text centered, rounded corners, minimum height=1.3cm, right of=p1, node distance=3.2cm] (p15) {\textbf{Phase 1.5: Energy}\\Capacity-Constrained SF Downshift};
-    \node [rectangle, draw=accentblue, fill=accentblue!10, text width=2.4cm, text centered, rounded corners, minimum height=1.3cm, right of=p15, node distance=3.2cm] (p2) {\textbf{Phase 2: Timeline}\\EDF Placement + Segment Tree};
-    \node [rectangle, draw=primarydark, fill=primarydark!10, text width=2.4cm, text centered, rounded corners, minimum height=1.3cm, right of=p2, node distance=3.2cm] (p3) {\textbf{Phase 3: Drop/Carry}\\Priority Drop \& Carryover Buffer};
-
-    \draw [->, thick] (p1) -- node [above] {$w^* \le \text{OPT}$} (p15);
-    \draw [->, thick] (p15) -- node [above] {$\le 2 w^*$} (p2);
-    \draw [->, thick] (p2) -- node [above] {$\Omega(t) \le 8$} (p3);
+  \begin{tikzpicture}[>=stealth,
+    stage/.style={draw, rounded corners, align=center, text width=2.70cm,
+                  minimum height=1.75cm, inner sep=3pt, font=\small}]
+    \node[stage, draw=primarydark, fill=primarydark!8] (p1) at (0,0)
+      {\textbf{Assignment}\\Flow and rounding\\$w^* \le \mathrm{OPT}$};
+    \node[stage, draw=darkgreen, fill=darkgreen!8] (p15) at (3.48,0)
+      {\textbf{Energy}\\Lower SF\\Load $\le 2 w^*$};
+    \node[stage, draw=accentblue, fill=accentblue!8] (p2) at (6.96,0)
+      {\textbf{Timeline}\\EDF placement\\$\Omega(t) \le 8$};
+    \node[stage, draw=primarydark, fill=primarydark!8] (p3) at (10.44,0)
+      {\textbf{Drop or carry}\\Use priority\\and deadline};
+    \draw[->, thick] (p1.east) -- (p15.west);
+    \draw[->, thick] (p15.east) -- (p2.west);
+    \draw[->, thick] (p2.east) -- (p3.west);
   \end{tikzpicture}
   \end{center}
   \vspace{-0.3cm}
@@ -111,7 +116,7 @@
 % Slide 6: Radio Energy Optimization (Phase 1.5)
 \begin{frame}{Phase 1.5: Radio Energy (State Model after Casals et al. 2017)}
   \begin{itemize}
-    \item \textbf{Class A Cycle Energy Model:} Sum over MCU, sensor, TX, wait, RX1, RX2 and sleep states:
+    \item \textbf{Abstract Class A cycle cost (fixed 30 ms receive windows):} Sum over MCU, sensor, TX, wait, RX1, RX2 and sleep states:
     $$E_{\text{cycle}}(SF) = V_{\text{dd}} \cdot \sum_{s} I_s \cdot t_s$$
     \item Higher SFs take much longer: for 10 bytes, SF12 takes $24\times$ the airtime of SF7 and about $8.5\times$ the cycle energy at a 600 s period.
     \item \textbf{Energy Downshifting Algorithm:}
@@ -133,10 +138,10 @@
       \item \textbf{Homogeneous:} All minor cycles have equal fixed duration $\tau_k = \tau$ (e.g., $10 \times 10\text{ s} = 100\text{ s}$).
       \item \textbf{Heterogeneous:} Arbitrary variable minor cycle lengths (e.g., $[15\text{ s}, 25\text{ s}, 20\text{ s}, 40\text{ s}] = 100\text{ s}$).
     \end{itemize}
-    \item \textbf{Fair Carryover Without Priority Distortion:}
+    \item \textbf{Carryover with fixed priority:}
     \begin{itemize}
       \item Packets dropped in minor cycle $k$ are transferred to cycle $k+1$ if they can still meet their deadline ($t_{k+1} + \min p_{ij} \le D_i$).
-      \item \textbf{Zero Priority Enhancement ($\Delta_\Pi = 0.0$):} Carryover packets retain their original priority ($\Pi'_i = \Pi_i$), preventing starvation of newly arriving urgent sensor alerts.
+      \item \textbf{Zero Priority Enhancement ($\Delta_\Pi = 0.0$):} Carryover packets retain their original priority ($\Pi'_i = \Pi_i$), with local deadlines taking precedence. An urgent stream may still starve.
     \end{itemize}
   \end{itemize}
 \end{frame}
@@ -195,7 +200,7 @@ Last finish is a timestamp. Peak load sums airtime on the busiest machine. Each 
     \item With $a_i = \min_j p_{ij}$ and $r_j = \max_i a_i / p_{ij}$, for any assignment with loads at most $L$:
     $$\sum_i a_i \le L \sum_j r_j \quad \implies \quad \text{OPT} \ge \left\lceil \frac{\sum_i a_i}{\sum_j r_j} \right\rceil$$
     \item Combined with the longest job and the load of jobs forced onto one machine.
-    \item \textbf{On our deployment:} the eligible-set bound is $1{,}237$ ms, and $w^* = 1{,}075$ ms.
+    \item \textbf{On the simulated workload:} the eligible-set bound is $1{,}237$ ms, and $w^* = 1{,}075$ ms.
   \end{itemize}
   \begin{alertblock}{What This Does and Does Not Prove}
     If the bound exceeds $H$, some packet must drop. If it does not, nothing is proven: deadlines and the demodulation limit still need the scheduler. Example: 100 packets at $t = 0$ with 100 ms deadlines have a low bound, yet most are dropped.
@@ -233,31 +238,53 @@ Last finish is a timestamp. Peak load sums airtime on the busiest machine. Each 
 \toprule
 Scheduler & All on time & Critical on time & CPU seconds \\
 \midrule
-Cyclic packing & 4800 & 96.02\% & 6.71 \\
-EDF & 4850 & 47.62\% & 1.10 \\
+Cyclic packing & 4800 & 96.02\% & 5.32 \\
+EDF & 4850 & 47.62\% & 0.96 \\
+Priority-tied EDF & 4860 & 94.76\% & 0.97 \\
 \bottomrule
 \end{tabular}
 \end{center}
 \begin{itemize}
-\item With synchronized, period-length deadlines, first-fit admitted all 10000; cyclic planning exceeded 45 CPU seconds on all three seeds.
+\item At 50,000 alarms, priority-tied EDF served 47.09\% of critical packets and 5,270 overall. Cyclic served 46.80\% and 5,040. Each value is a three-seed median.
 \end{itemize}
 \end{frame}
 
-% Slide 10: Conclusion & Deliverables
-\begin{frame}{Conclusion and Deliverables}
+\begin{frame}{How many grouped alarms meet their deadline?}
+\centering
+\includegraphics[width=\linewidth]{output/defense_graphs/admission.pdf}
+
+\raggedright
+Each point is a median over the same three populations. At 50,000 alarms, priority-tied EDF admits 5,270 packets and cyclic admits 5,040. Both serve about 47\% of critical alarms.
+\end{frame}
+
+\begin{frame}{What does a schedule cost at 50,000 grouped alarms?}
+\centering
+\includegraphics[width=\linewidth]{output/defense_graphs/cost.pdf}
+
+\raggedright
+Priority-tied EDF uses 5.05 CPU seconds versus 47.22 for cyclic. Their busiest machines carry about 136 seconds of airtime each. Energy covers the packets each policy admitted. Values are three-seed medians.
+\end{frame}
+
+\begin{frame}{Which first-transmission misses were avoidable?}
+\centering
+\includegraphics[width=\linewidth]{output/defense_graphs/expirations.pdf}
+
+\raggedright
+Each dot is one run. Boxes span the middle half, with a line at the median. Whiskers reach the outermost runs within 1.5 box lengths. At 1,000 devices, the median was 434 misses. Independent calendars scheduled all 82,903 first attempts across the 25 runs.
+\end{frame}
+
+\begin{frame}{Five retry seconds improved delivery on every seed}
+\centering
+\includegraphics[width=\linewidth]{output/defense_graphs/retries.pdf}
+
+\raggedright
+At 100 nodes and 20\% simulated interference, each bar compares five retry seconds with zero on the same seed. Median delivery rose from 74.67\% to 88.77\%. The median paired energy change was $+11.5$ mJ per delivery.
+\end{frame}
+
+\begin{frame}{Conclusion}
   \begin{itemize}
-    \item \textbf{Results:}
-    \begin{itemize}
-      \item An end-to-end framework combining an $R \parallel C_{\max}$ 2-approximation with gateway demodulator limits, deadlines, duty cycle and radio energy.
-      \item Our approximation guarantee concerns machine load. The deadline experiments measure explicit on-time placements.
-    \end{itemize}
-    \item \textbf{Project Deliverables:}
-    \begin{itemize}
-      \item \textbf{Thesis:} \texttt{main.tex}, compiled to \texttt{main.pdf}.
-      \item \textbf{Codebase and Test Suite:} see \texttt{tests/test\_scheduler.py}.
-      \item \textbf{References:} See the thesis bibliography in \texttt{refr.bib}.
-      \item \textbf{Lower Bound Tool:} \texttt{python main.py --certify}.
-    \end{itemize}
+    \item An end-to-end framework combining an $R \parallel C_{\max}$ 2-approximation with gateway demodulator limits, deadlines, duty cycle and radio energy.
+    \item Our approximation guarantee concerns machine load. The deadline experiments measure explicit on-time placements.
   \end{itemize}
   \begin{center}
     \Large \textbf{Thank You! Questions?}

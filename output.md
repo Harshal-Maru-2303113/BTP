@@ -35,7 +35,7 @@ The schedule file contains the exact placement of all scheduled packets and the 
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `feasible` | `bool` | `true` if all candidate packets in the final schedule satisfy non-preemption, deadlines, and demodulation ceilings. |
+| `feasible` | `bool` | `true` if every offered packet was admitted. |
 | `makespan_ms` | `int` | **Timeline Calendar Span** (C_max_time): The latest completion time of any transmission along the hypercycle timeline (0 ≤ C_max_time ≤ H). |
 | `machine_makespan_ms` | `int` | **Machine Load Makespan** (C_max_mach): The maximum cumulative transmission duration assigned to any single channel resource. |
 | `approx_w_star` | `int` | The critical candidate makespan parameter w* converged upon by the Phase 1 binary search. |
@@ -124,11 +124,13 @@ Breakdown across spreading factors SF7 through SF12:
 * `total_airtime_ms`: Cumulative transmission airtime consumed.
 * `avg_toa_ms`: Average packet airtime on this SF.
 
+For every policy, `feasible` means all offered packets were admitted. The cyclic result reports the busiest machine across the horizon in `machine_makespan_ms` and the busiest machine in any single frame in `peak_frame_machine_load_ms`.
+
 #### 4. `per_channel`
 Breakdown across frequency channels CH0 through CH7:
 * `num_packets`: Count of packets assigned to this RF channel.
 * `total_airtime_ms`: Total airtime scheduled on this channel.
-* `utilisation_pct`: Channel duty cycle utilization ((airtime / H) × 100%).
+* `utilisation_pct`: Fraction of the horizon when at least one SF was transmitting on this channel, in percent. `busy_time_ms` counts the union of intervals. `receiver_work_pct` counts overlapping SF airtime separately and can exceed 100%.
 
 #### 5. `per_machine`
 Fine-grained load distribution for all m = 48 logical machines (`SF7_CH0` to `SF12_CH7`):

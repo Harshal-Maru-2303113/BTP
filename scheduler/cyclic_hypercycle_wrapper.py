@@ -442,16 +442,21 @@ def run_cyclic_hypercycle_scheduler(
 
     global_makespan_ms = max((e.finish_time for e in all_entries), default=0)
 
+    machine_loads = [0] * m
+    for entry in all_entries:
+        machine_loads[entry.machine_id] += entry.finish_time - entry.start_time
+
     # Construct final CyclicScheduleResult
     result = CyclicScheduleResult(
         entries=all_entries,
         dropped_packet_ids=list(set(unrecoverable_dropped_ids)),
         makespan_ms=global_makespan_ms,
-        machine_makespan_ms=max(
+        machine_makespan_ms=max(machine_loads, default=0),
+        peak_frame_machine_load_ms=max(
             (c["machine_makespan_ms"] for c in cycle_results), default=0,
         ),
         approx_ratio_w=max((c["w_star_ms"] for c in cycle_results), default=0),
-        feasible=(len(all_entries) > 0 or len(packets) == 0),
+        feasible=not unrecoverable_dropped_ids,
         energy_stats={
             "scheduled_energy_mj": round(total_energy_mj, 3),
             "per_cycle_energy_mj": [c["energy_mj"] for c in cycle_results],
@@ -479,7 +484,10 @@ def run_cyclic_hypercycle_scheduler(
         },
     )
 
-    if check_invariants and all_entries:
-        check_schedule_validity(all_entries, machines, hypercycle_ms, max_demod)
+    if check_invariants:
+        check_schedule_validity(
+            all_entries, machines, hypercycle_ms, max_demod, packets=packets,
+            P_full=P_full, dropped_packet_ids=result.dropped_packet_ids,
+        )
 
     return result

@@ -2,6 +2,7 @@
 """Measure core machine-load approximation scaling on seeded airtime matrices."""
 
 import argparse
+import hashlib
 import json
 import math
 import multiprocessing as mp
@@ -98,6 +99,58 @@ def _write_checkpoint(path: Path, data: dict[str, Any]) -> None:
         temporary.replace(path)
 
 
+def _study_fingerprint() -> str:
+    """Identify the instance generator, airtime model, solver and measured bounds."""
+    root = Path(__file__).resolve().parent
+    sources = [
+        Path(__file__), root / "lorawan_toa.py", root / "data_structures.py",
+        root / "validator/bruteforce_comparator.py", root / "validator/invariant_checker.py",
+        *sorted((root / "approximation").glob("*.py")),
+    ]
+    digest = hashlib.sha256()
+    for path in sources:
+        digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def _valid_summary(entry: object, num_runs: int) -> bool:
+    """Check finite, physically possible aggregates before reusing a packet size."""
+    def finite(value: object) -> bool:
+        return type(value) in (int, float) and abs(value) <= sys.float_info.max and math.isfinite(value)
+
+    if not isinstance(entry, dict):
+        return False
+    w = entry.get("w_star_mean")
+    lower = entry.get("lower_bound_mean")
+    if not (finite(w) and finite(lower) and 0 < w <= lower):
+        return False
+    algorithms = entry.get("algorithms")
+    if not isinstance(algorithms, dict) or set(algorithms) != {"2-Approximation"}:
+        return False
+    metrics = algorithms["2-Approximation"]
+    if not isinstance(metrics, dict):
+        return False
+    for name in ("makespan", "ratio", "runtime"):
+        stats = metrics.get(name)
+        if not isinstance(stats, dict) or not all(finite(stats.get(k)) for k in ("min", "mean", "max", "std")):
+            return False
+        lo, mean, hi, std = (stats[k] for k in ("min", "mean", "max", "std"))
+        if not (0 <= lo <= mean <= hi and std >= 0):
+            return False
+        if num_runs == 1 and (lo != hi or std != 0):
+            return False
+        # Population variance cannot exceed (range / 2) squared.
+        if std > (hi - lo) / 2 and not math.isclose(std, (hi - lo) / 2):
+            return False
+    # makespan / bound is computed per trial. The ratio of means is a
+    # bound-weighted average of the individual ratios.
+    ratio = metrics["ratio"]
+    weighted = metrics["makespan"]["mean"] / lower
+    return (1 <= ratio["min"] <= ratio["max"] <= 2
+            and (ratio["min"] <= weighted or math.isclose(ratio["min"], weighted))
+            and (weighted <= ratio["max"] or math.isclose(weighted, ratio["max"])))
+
+
 def run_simulations(
     n_values: list[int],
     num_runs: int = 10,
@@ -114,6 +167,7 @@ def run_simulations(
 
     aggregated_data: dict[str, Any] = {
         "study": "core-assignment-v1",
+        "implementation_sha256": _study_fingerprint(),
         "n_values": n_values,
         "num_runs": num_runs,
         "num_machines": NUM_MACHINES,
@@ -133,19 +187,11 @@ def run_simulations(
                 isinstance(existing, dict)
                 and isinstance(existing.get("results"), dict)
                 and all(existing.get(key) == aggregated_data[key]
-                        for key in ("study", "base_seed", "num_runs", "num_machines"))
+                        for key in ("study", "implementation_sha256", "base_seed", "num_runs", "num_machines"))
             ):
                 for n in n_values:
                     entry = existing["results"].get(str(n))
-                    if not isinstance(entry, dict) or not isinstance(entry.get("algorithms"), dict):
-                        continue
-                    algorithms = entry["algorithms"]
-                    metrics = algorithms.get("2-Approximation")
-                    if set(algorithms) == {"2-Approximation"} and isinstance(metrics, dict) and all(
-                        isinstance(metrics.get(metric), dict)
-                        and {"mean", "std", "min", "max"} <= metrics[metric].keys()
-                        for metric in ("makespan", "ratio", "runtime")
-                    ) and {"w_star_mean", "lower_bound_mean"} <= entry.keys():
+                    if _valid_summary(entry, num_runs):
                         aggregated_data["results"][str(n)] = entry
                 print(f"  [Resume] Loaded {len(aggregated_data['results'])} checkpoints from {path}")
                 if len(aggregated_data["results"]) == len(set(n_values)) and existing != aggregated_data:

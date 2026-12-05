@@ -1,610 +1,585 @@
-\documentclass{article}
-
-\input{preamble}
-
-\title{\textbf{A Combinatorial Approximation Framework for Real-Time Packet Scheduling in LoRaWAN Networks}}
-\author{BTP Project Report}
-\date{\today}
-
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,amsmath,amssymb,amsthm,booktabs,tabularx,microtype}
+\usepackage[margin=24mm,top=22mm,bottom=23mm]{geometry}
+\usepackage{fancyvrb}
+\usepackage{pgfplots,capt-of}
+\pgfplotsset{compat=1.18}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={Real-Time Packet Scheduling in LoRaWAN},pdfauthor={Harshal Maru}}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}\newtheorem{definition}[theorem]{Definition}
+\DefineVerbatimEnvironment{algorithmicblock}{Verbatim}{fontsize=\small,xleftmargin=.6em}
+\setcounter{tocdepth}{1}
+\setlength{\parindent}{1.2em}
+\setlength{\parskip}{2.5pt plus 1pt}
+\renewcommand{\arraystretch}{1.15}
+\raggedbottom
 \begin{document}
-\maketitle
-
-\section{System Model and Problem Statement}
-\label{sec:model}
-
-\subsection{Network and Hardware Model}
-Consider a star-of-stars LoRaWAN deployment comprising a set of distributed end-devices communicating with a central multi-channel gateway. The network operates under a cyclic hypercycle structure of duration $H$. 
-
-The physical transmission medium is characterized by:
-\begin{itemize}
-    \item A set of $N_{\text{ch}}$ orthogonal carrier frequencies (channels):\\ $\mathcal{C} = \{\text{CH}_0, \text{CH}_1, \dots, \text{CH}_{N_{\text{ch}}-1}\}$.
-    \item A set of $N_{\text{sf}}$ quasi-orthogonal spreading factors $\mathcal{S} = \{\text{SF}_7, \text{SF}_8, \dots, \text{SF}_{12}\}$.
-\end{itemize}
-
-A physical communication resource is uniquely defined by a tuple $\langle \text{SF}, \text{CH} \rangle$. We model the gateway receiver capabilities as a set of $m = N_{\text{ch}} \times N_{\text{sf}}$ discrete, unrelated parallel machines:
-\begin{equation}
-\mathcal{M} = \{M_0, M_1, \dots, M_{m-1}\}
-\end{equation}
-For an 8-channel gateway operating across spreading factors SF7--SF12, the system comprises $m = 8 \times 6 = 48$ logical machines.
-
-Gateway baseband processors have a finite pool of demodulation paths. Semtech lists 10 programmable parallel paths for the SX1301, of which we model the 8 multi-SF LoRa paths, and more demodulators for the SX1302. We use the common limit of \textbf{8 simultaneous packets} as a configurable parameter:
-\begin{equation}
-N_{\text{demod}}^{\max} = 8
-\end{equation}
-Overlapping transmissions exceeding this threshold induce baseband receiver channel exhaustion, triggering buffer overflow, DSP pipeline saturation, and unrecoverable packet drops.
-
-\subsection{Traffic and Packet Model}
-Let $\mathcal{J} = \{J_0, J_1, \dots, J_{n-1}\}$ denote the set of $n$ real-time packets to be scheduled within the hypercycle $[0, H]$. The traffic is periodic with harmonic periods: each packet stream $k$ possesses a period $T_k$ such that $T_k \mid H$, generating periodic instances with release times $r_i \in [0, H)$.
-
-Each packet $J_i \in \mathcal{J}$ is characterized by:
-\begin{enumerate}
-    \item A release time $r_i \ge 0$, representing the earliest instant the end-device can initiate transmission.
-    \item An absolute deadline $D_i \in (r_i, H]$, clamped to the hypercycle boundary:
-    \begin{equation}
-    D_i \leftarrow \min(D_i, H)
-    \end{equation}
-    \item A criticality or priority level $\Pi_i \in \mathbb{R}^+$, where higher values designate packets of greater operational importance.
-    \item A payload size $L_i$ in bytes.
-\end{enumerate}
-
-\subsection{Time-on-Air (ToA) Matrix}
-The transmission duration $p_{ij}$ of packet $J_i$ on resource $M_j = \langle \text{SF}_j, \text{CH}_j \rangle$ is governed by the Semtech SX1276 physical layer specifications:
-\begin{equation}
-T_{\text{sym}} = \frac{2^{\text{SF}_j}}{\text{BW}} \quad (\text{seconds})
-\end{equation}
-The preamble duration is $T_{\text{preamble}} = (N_{\text{preamble}} + 4.25) \cdot T_{\text{sym}}$. The payload symbol count is given by:
-\begin{equation}
-N_{\text{payload}} = 8 + \max\left( \left\lceil \frac{8 L_i - 4\text{SF}_j + 28 + \text{CRC} - 20\text{IH}}{4(\text{SF}_j - 2\text{DE})} \right\rceil (\text{CR} + 4), 0 \right)
-\end{equation}
-where $L_i$ is the PHY payload length, equal to the application payload plus 13 bytes of LoRaWAN MAC overhead (MHDR, DevAddr, FCtrl, FCnt, FPort, MIC), $\text{CRC} = 16$ bits, $\text{IH} = 0$ (explicit header enabled), $\text{CR} = 1$ (coding rate 4/5), and $\text{DE} = 1$ if $T_{\text{sym}} > 16\text{ ms}$ (Low Data Rate Optimization), and 0 otherwise.
-
-The entries of the $n \times m$ Time-on-Air (ToA) matrix $P = [p_{ij}]$ are discretized into integer milliseconds:
-\begin{equation}
-p_{ij} = \begin{cases}
-\lceil (T_{\text{preamble}} + N_{\text{payload}} \cdot T_{\text{sym}}) \times 1000 \rceil, & \text{if this airtime is at most } \rho T_i \\
-\infty, & \text{otherwise}
-\end{cases}
-\end{equation}
-Here $T_i$ is the period of the packet's device and $\rho = 0.01$ is the device duty-cycle limit of the EU868 868.0--868.6~MHz sub-band. A device whose payload breaks the limit at its sampled period, even on SF7, uses the next legal period instead. We define the maximum processing time and the number of admissible edges as:
-\begin{equation}
-U = \max_{i \in \mathcal{J}, j \in \mathcal{M}} \{ p_{ij} \mid p_{ij} < \infty \}, \quad A = |\{(i, j) \mid p_{ij} < \infty\}| \le n \cdot m
-\end{equation}
-
-\subsection{LoRaWAN Class A Energy Consumption Model}
-\label{subsec:energy_model}
-Energy efficiency is paramount for battery-powered LoRaWAN IoT end-devices. Following the state-based structure of Casals et al.~\cite{casals2017modeling} and Bouguera et al.~\cite{bouguera2018energy}, with current values chosen for this project ($I_{\text{tx}} = 44$~mA, $I_{\text{sleep}} = 2~\mu$A; Casals et al. measure different values on their hardware), the energy consumption per transmission cycle $E_{\text{cycle}}$ encompasses all operational radio and microcontroller states:
-\begin{equation}
-E_{\text{cycle}} = V_{\text{dd}} \cdot \sum_{s \in \mathcal{S}_{\text{states}}} \left( I_s \cdot t_s \right)
-\end{equation}
-where $\mathcal{S}_{\text{states}} = \{\text{MCU}, \text{Sensor}, \text{TX}, \text{Wait1}, \text{RX1}, \text{Wait2}, \text{RX2}, \text{Sleep}\}$. Specifically:
-\begin{equation}
-E_{\text{tx}}(i, j) = V_{\text{dd}} \cdot I_{\text{tx}} \cdot T_{\text{tx}}(i, j)
-\end{equation}
-Because the symbol duration $T_{\text{sym}} = 2^{\text{SF}} / \text{BW}$ grows exponentially with Spreading Factor, Time-on-Air and transmit energy scale sharply. For instance, for a $10$-byte application payload ($23$ bytes total PHY payload with LoRaWAN MAC overhead), one full cycle with a 600~s period consumes $233.7\text{ mJ}$ at $\text{SF}_{12}$ compared to $27.4\text{ mJ}$ at $\text{SF}_7$ ($\approx 8.5\times$), while the airtime grows $24\times$.
-
-Consequently, our scheduling objective is two-fold:
-\begin{enumerate}
-    \item \textbf{Makespan Guarantee:} Bound channel congestion such that $C_{\max}^{\text{mach}}(\alpha) \le 2 \cdot \text{OPT}(P)$.
-    \item \textbf{Energy Minimization:} Minimize total fleet radio energy $\sum_{i} E_{\text{cycle}}(i, \alpha(i))$ by moving packets to lower Spreading Factors when the makespan upper bound allows it.
-\end{enumerate}
-
-\subsection{Problem Formulation}
-An assignment of packets to resources is defined by a mapping function:
-\begin{equation}
-\alpha: \mathcal{J} \to \mathcal{M}
-\end{equation}
-The total workload on resource $M_j$ under assignment $\alpha$ is the cumulative transmission duration of all packets assigned to $j$:
-\begin{equation}
-\delta_j(P, \alpha) = \sum_{i \in \mathcal{J}, \alpha(i) = j} p_{ij}
-\end{equation}
-
-To avoid ambiguity between scheduling metrics, we explicitly distinguish:
-\begin{definition}[Machine Load Makespan]
-The maximum channel workload across all parallel resources:
-\begin{equation}
-C_{\max}^{\text{mach}}(\alpha) = \max_{j \in \mathcal{M}} \delta_j(P, \alpha), \quad \text{OPT}(P) = \min_{\alpha} C_{\max}^{\text{mach}}(\alpha)
-\end{equation}
-\end{definition}
-
-\begin{definition}[Timeline Calendar Span]
-The latest chronological packet completion time along the hypercycle timeline:
-\begin{equation}
-C_{\max}^{\text{time}} = \max_{i \in \mathcal{J}_{\text{sched}}} f_i \le H
-\end{equation}
-\end{definition}
-
-The combinatorial 2-approximation theorem applies specifically to minimizing the machine load makespan $C_{\max}^{\text{mach}}(\alpha)$. In addition to load balancing, each resource $M_j$ represents a single non-preemptive communication channel. To satisfy real-time constraints, the set of packets $\mathcal{J}_j = \{J_i \in \mathcal{J} \mid \alpha(i) = j\}$ assigned to resource $M_j$ must be chronologically schedulable without deadline violations and without violating the gateway's concurrent demodulation threshold ($N_{\text{demod}}^{\max} = 8$).
-
-\section{Combinatorial 2-Approximation on Unrelated Machines}
-\label{sec:approx_theory}
-
-We apply the purely combinatorial polynomial-time 2-approximation algorithm of Gairing, Monien, and Woclaw \cite{gairing2007faster} for scheduling on unrelated parallel machines ($R || C_{\max}$).
-
-\subsection{Generalized Unsplittable Flow Formulation}
-Given a candidate makespan $w \in \mathbb{Z}^+$, we construct a bipartite directed network with node set $V = \mathcal{J} \cup \mathcal{M}$, where job nodes $\mathcal{J}$ represent packets and machine nodes $\mathcal{M}$ represent resources.
-Each job node $i \in \mathcal{J}$ possesses a supply of 1 unit. An edge from job $i$ to machine $j$ exists if and only if $p_{ij} \le w$, with unit capacity and multiplicative gain $\mu_{ij} = p_{ij}$. 
-
-A generalized unsplittable flow routes the entire 1 unit of supply from each job node $i$ to exactly one machine $j$, creating an accumulated load $\delta_j(P, \alpha)$ on machine $j$. An assignment $\alpha$ is termed \emph{$w$-feasible} if $p_{i, \alpha(i)} \le w$ for all $i \in \mathcal{J}$.
-
-\subsection{Residual Network and Machine Partitioning}
-For a current $w$-feasible assignment $\alpha$, we define the directed residual graph $G_\alpha(w) = (V, E_\alpha(w))$ with edge set $E_\alpha(w) = E_\alpha^1 \cup E_\alpha^2$:
-\begin{itemize}
-    \item \textbf{Backward Edges ($E_\alpha^1$):} For each assigned job $\alpha(i) = j$, add directed edge $(j, i)$ of capacity 1 and gain $\mu_{ji} = 1/p_{ij}$. This represents removing job $i$ from machine $j$.
-    \item \textbf{Forward Edges ($E_\alpha^2$):} For each unassigned pair where $\alpha(i) \neq j$ and $p_{ij} \le w$, add directed edge $(i, j)$ of capacity 1 and gain $\mu_{ij} = p_{ij}$. This represents reassigning job $i$ to machine $j$.
-\end{itemize}
-
-Given the current loads $\delta_j(P, \alpha)$, the machines are partitioned into three mutually disjoint sets:
-\begin{definition}[Machine Partitioning]
-\label{def:partitions}
-\begin{align}
-\mathcal{M}^-(\alpha) &= \{ j \in \mathcal{M} \mid \delta_j(P, \alpha) \le w \} \quad && \text{(Underloaded / Sinks)} \\
-\mathcal{M}^0(\alpha) &= \{ j \in \mathcal{M} \mid w + 1 \le \delta_j(P, \alpha) \le 2w \} \quad && \text{(Medium / Transit)} \\
-\mathcal{M}^+(\alpha) &= \{ j \in \mathcal{M} \mid \delta_j(P, \alpha) \ge 2w + 1 \} \quad && \text{(Overloaded / Sources)}
-\end{align}
-\end{definition}
-
-If $\mathcal{M}^+(\alpha) = \emptyset$, every machine satisfies $\delta_j(P, \alpha) \le 2w$, which yields a 2-approximation provided $\text{OPT}(P) \ge w$.
-
-\subsection{Gain Rounding and Truemper's Logarithmic Transformation}
-To apply minimum-cost flow techniques without introducing numerical instability, edge gains are geometrically rounded down to integer powers of a base $b > 1$:
-\begin{equation}
-b = 1 + \frac{1}{m}
-\end{equation}
-For each edge $(i, j)$, the cost is defined by the discrete logarithm:
-\begin{equation}
-c_{ij} = \lfloor \log_b(p_{ij}) \rfloor \in \mathbb{Z}
-\end{equation}
-The rounded gain is $\gamma_{ij} = b^{c_{ij}}$. For reverse edges $(j, i)$, antisymmetry is enforced: $c_{ji} = -c_{ij}$ and $\gamma_{ji} = 1/\gamma_{ij} = b^{-c_{ij}}$.
-
-Crucially, the rounding ensures:
-\begin{equation}
-\label{eq:rounding_bound}
-\gamma_{ij} \le p_{ij} \le b \cdot \gamma_{ij}
-\end{equation}
-The relative error introduced per edge is strictly bounded by $b - 1 = 1/m$.
-
-\subsection{Node Potentials and Reduced Cost Optimality}
-A node potential function $\pi: V \to \mathbb{R}$ is maintained across all nodes. For any directed edge $(u, v)$, the reduced cost is defined as:
-\begin{equation}
-c_{uv}^\pi = c_{uv} - \pi(u) + \pi(v)
-\end{equation}
-The Primal-Dual algorithm preserves the reduced cost optimality condition:
-\begin{equation}
-c_{uv}^\pi \ge 0 \quad \forall (u, v) \in E_\alpha(w)
-\end{equation}
-This condition guarantees that no negative-cost cycles exist in the residual network with respect to edge costs $c$.
-
-\section{Algorithmic Mechanics and Theoretical Proofs}
-\label{sec:algorithms_proofs}
-
-The approximation framework operates via two nested algorithmic procedures: the inner loop, \emph{Unsplittable-Blocking-Flow}, and the outer loop, \emph{Unsplittable-Truemper}.
-
-\subsection{Inner Loop: Unsplittable-Blocking-Flow}
-The inner procedure pushes discrete jobs along alternating paths from overloaded machines $\mathcal{M}^+$ toward underloaded machines $\mathcal{M}^-$ on a shortest-path level graph.
-
-Let $G'_\alpha(w)$ be an admissible subgraph consisting of edges with zero reduced cost ($c_{uv}^\pi = 0$).
-A height function $h: V \to \mathbb{N} \cup \{\infty\}$ is computed, where $h(v)$ represents the shortest hop distance from node $v$ to any sink in $\mathcal{M}^-$ in $G'_\alpha(w)$.
-An edge $(u, v)$ is \emph{admissible} if:
-\begin{equation}
-h(u) = h(v) + 1
-\end{equation}
-
-\begin{definition}[Helpful Machine and Helpful Path]
-A machine $j$ with a live admissible successor is a \textbf{helpful machine} if it can reassign its first admissible job $s(j)$ while keeping its remaining load at or above $w+1$:
-\begin{equation}
-\delta_j(P, \alpha) \ge w + 1 + p_{s(j), j}
-\end{equation}
-A \textbf{helpful path} is an alternating sequence of nodes $v_0, v_1, \dots, v_r$ where even indices $v_{2i} \in \mathcal{M}$ are machines and odd indices $v_{2i+1} \in \mathcal{J}$ are jobs, such that:
-\begin{enumerate}
-    \item $v_0$ is a helpful machine of minimum height.
-    \item Every edge $(v_i, v_{i+1})$ is admissible: $h(v_i) = h(v_{i+1}) + 1$.
-    \item For all intermediate machines ($0 < i < r/2$):
-    \begin{equation}
-    w + 1 \le \delta_{v_{2i}} + p_{s(v_{2i-2}), v_{2i}} - p_{s(v_{2i}), v_{2i}} \le 2w
-    \end{equation}
-    \item For the terminal machine $v_r$:
-    \begin{equation}
-    \delta_{v_r} + p_{s(v_{r-2}), v_r} \le 2w
-    \end{equation}
-\end{enumerate}
-\end{definition}
-
-Reassigning jobs along a helpful path shifts one job from each machine to the next. The load of $v_0$ decreases but remains $\ge w+1$; intermediate machines remain strictly within $\mathcal{M}^0$; and the load of $v_r$ increases but never exceeds $2w$.
-
-\begin{algorithm}[t]
-\caption{Unsplittable-Blocking-Flow$(\alpha, G'_\alpha(w), P, w)$}
-\label{alg:ubf}
-\small
-\textbf{Input:} Assignment $\alpha$, admissible graph $G'_\alpha(w)$, processing matrix $P$, parameter $w$\\
-\textbf{Output:} Updated assignment $\beta$
-\begin{enumerate}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
-    \item Compute height labels $h(v)$ for all $v \in V$ as shortest hop distance to $\mathcal{M}^-$ in $G'_\alpha(w)$ via backward BFS.
-    \item \textbf{while} $\mathcal{M}^- \neq \emptyset$ \textbf{and} $\exists j \in \mathcal{M}^+$ with $h(j) < \infty$ \textbf{do}
-    \item \quad Identify helpful machines: $\mathcal{H} \leftarrow \{j \in \mathcal{M} \mid 0<h(j) < \infty, \, \delta_j \ge w + 1 + p_{s(j), j}\}$.
-    \item \quad \textbf{if} $\mathcal{H} = \emptyset$ \textbf{then} \textbf{break}
-    \item \quad Select a helpful machine $v_0 \in \mathcal{H}$ of minimum height.
-    \item \quad Construct helpful path induced by $v_0$.
-    \item \quad Push jobs along the helpful path: update $\alpha$, machine loads $\delta$, and admissible graph edges.
-    \item \quad Recompute height labels $h$ via BFS when the current level graph has no helpful path.
-    \item \textbf{end while}
-    \item \textbf{return} $\alpha$
-\end{enumerate}
-\end{algorithm}
-
-\begin{lemma}[Load Invariance \cite{gairing2007faster}]
-\label{lem:load_invariance}
-Let $\beta$ be the assignment returned by Algorithm~\ref{alg:ubf} ($\text{Unsplittable-Blocking-Flow}$). Then:
-\begin{enumerate}
-    \item If $j \in \mathcal{M}^-(\alpha)$, then $\delta_j(P, \beta) \ge \delta_j(P, \alpha)$ (sink loads never decrease).
-    \item If $j \in \mathcal{M}^0(\alpha)$, then $w + 1 \le \delta_j(P, \beta) \le 2w$ (medium machines stay medium).
-    \item If $j \in \mathcal{M}^+(\alpha)$, then $\delta_j(P, \beta) \le \delta_j(P, \alpha)$ (source loads never increase).
-\end{enumerate}
-\end{lemma}
-
-\begin{theorem}[Complexity of Inner Loop \cite{gairing2007faster}]
-\label{thm:ubf_complexity}
-The inner loop terminates in at most $m$ phases. Since each phase requires a Breadth-First Search (BFS) of complexity $O(A)$, the total running time of $\text{Unsplittable-Blocking-Flow}$ is $O(mA)$. Upon termination, no path exists from $\mathcal{M}^+(\beta)$ to $\mathcal{M}^-(\beta)$ in $G'_\beta(w)$.
-\end{theorem}
-
-\subsection{Outer Loop: Unsplittable-Truemper}
-The outer loop maintains node potentials $\pi(v)$ and iteratively constructs the admissible shortest-path graph for the inner loop using reduced-cost Dijkstra on the reversed residual graph.
-
-\begin{algorithm}[t]
-\caption{Unsplittable-Truemper$(\alpha, P, C, w)$}
-\label{alg:truemper}
-\small
-\textbf{Input:} Initial fastest-machine assignment with individual durations at most $w$ $\alpha$, matrices $P$ and $C$, parameter $w$\\
-\textbf{Output:} Final assignment $\beta$, or $\emptyset$ if $\text{OPT}(P) > w$
-\begin{enumerate}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
-    \item Initialize potentials: $\pi(v) \leftarrow 0$ for all $v \in \mathcal{M}$; $\pi(i) \leftarrow C_{i, \alpha(i)}$ for all $i \in \mathcal{J}$.
-    \item \textbf{while} $\mathcal{M}^+ \neq \emptyset$ \textbf{do}
-    \item \quad \textbf{if} $\max_{j \in \mathcal{M}^+} \pi(j) \ge \log_b(m)$ \textbf{then} \textbf{return} $\emptyset$ \Comment{Potential ceiling reached}
-    \item \quad Compute shortest distances $d(v)$ from all nodes to sinks $\mathcal{M}^-$ in reversed residual graph via Dijkstra using reduced costs $c_{uv}^\pi$.
-    \item \quad \textbf{if} $\forall j \in \mathcal{M}^+: d(j) = \infty$ \textbf{then} \textbf{return} $\emptyset$ \Comment{No path from $\mathcal{M}^+$ to $\mathcal{M}^-$}
-    \item \quad Update potentials: $\pi(v) \leftarrow \pi(v) + d(v)$ for all $v \in V$ with $d(v) < \infty$, and $\pi(v) \leftarrow \pi(v) + \max_u \{d(u) \mid d(u) < \infty\}$ otherwise, which keeps reduced costs non-negative.
-    \item \quad Construct admissible graph $G'_\alpha(w)$ containing edges with $c_{uv}^\pi = 0$, restricted to nodes that can reach a sink and are reachable from the minimum-potential reachable machines of $\mathcal{M}^+$.
-    \item \quad $\alpha \leftarrow \text{Unsplittable-Blocking-Flow}(\alpha, G'_\alpha(w), P, w)$.
-    \item \textbf{end while}
-    \item \textbf{return} $\alpha$
-\end{enumerate}
-\end{algorithm}
-
-\begin{theorem}[Lower Bound Certificate \cite{gairing2007faster}]
-\label{thm:lower_bound}
-If Algorithm~\ref{alg:truemper} terminates with $\mathcal{M}^+ \neq \emptyset$ due to the potential ceiling $\max_{j \in \mathcal{M}^+} \pi(j) \ge \log_b(m)$ or because no path connects $\mathcal{M}^+$ to $\mathcal{M}^-$, then no fractional or unsplittable assignment of makespan $\le w$ exists; hence $\text{OPT}(P) \ge w + 1$.
-\end{theorem}
-The Python blocking-flow routine considers every helpful machine that can still reach a sink in the fixed level graph, including moderately loaded machines. It rebuilds live successor lists after each push. It stops when no overloaded machine can reach a sink. The paper's optimized running time assumes incremental edge lists.
-
-\subsection{Binary Search and 2-Approximation Theorem}
-\begin{theorem}
-\label{thm:overall_2approx}
-Algorithm~\ref{alg:truemper} combined with binary search computes an assignment $\alpha$ satisfying:
-\begin{equation}
-C_{\max}^{\text{mach}}(\alpha) \le 2 \cdot \text{OPT}(P)
-\end{equation}
-in total time $O(m^2 A \log m \log(w_{\max} - w_{\min}))$.
-\end{theorem}
-\begin{proof}
-We perform binary search over $w \in [w_{\min}, w_{\max}]$, where:
-\begin{equation}
-w_{\min} = \max\left(\max_{i} \min_j p_{ij}, \left\lceil \frac{\sum_i \min_j p_{ij}}{m} \right\rceil\right), \quad w_{\max} = \sum_i \min_j p_{ij}
-\end{equation}
-a valid upper bound on $\text{OPT}$ because placing every job on its fastest machine gives load at most this sum. If $H$ is given, $w_{\max}$ is also capped at $H$. We locate the critical threshold $w^*$ such that Algorithm~\ref{alg:truemper} with parameter $w^* - 1$ terminates with $\mathcal{M}^+ \neq \emptyset$ (proving $\text{OPT}(P) \ge w^*$ by Theorem~\ref{thm:lower_bound}; if $w^* = w_{\min}$, this follows from the definition of $w_{\min}$), while with parameter $w^*$ it terminates with $\mathcal{M}^+ = \emptyset$.
-
-When $\mathcal{M}^+ = \emptyset$, every machine satisfies $\delta_j(P, \alpha) \le 2w^*$.
-Thus:
-\begin{equation}
-C_{\max}^{\text{mach}}(\alpha) \le 2w^* \le 2 \cdot \text{OPT}(P)
-\end{equation}
-The binary search requires at most $O(\log(w_{\max} - w_{\min}))$ calls. With each call costing $O(m^2 A \log m)$, the overall running time is $O(m^2 A \log m \log(w_{\max} - w_{\min}))$.
-\end{proof}
-
-\section{LoRaWAN Hypercycle Scheduling with Hardware Demodulation Constraints}
-\label{sec:lorawan_scheduler}
-
-\subsection{Gateway Hardware Demodulation Constraint}
-\label{subsec:hardware_limit}
-Although the gateway listens across all spreading factors $\mathcal{S} = \{\text{SF}_7, \dots, \text{SF}_{12}\}$ defining $m = N_{\text{ch}} \times N_{\text{sf}} = 48$ logical communication pipes $\mathcal{M}$, it has a finite pool of demodulation paths. As in Section~\ref{sec:model}, we model a limit of \textbf{8 concurrent demodulations}:
-\begin{equation}
-N_{\text{demod}}^{\max} = 8
-\end{equation}
-
-When more than 8 packets overlap in time across all frequency channels and spreading factors, the baseband modem experiences receiver channel exhaustion, causing packet drops due to hardware buffer overflow and DSP pipeline saturation. Therefore, any physically realizable schedule must satisfy two complementary conditions:
-\begin{enumerate}
-    \item \textbf{Single-Channel Non-Preemption:} On any individual resource $M_j = \langle \text{SF}_j, \text{CH}_j \rangle$, transmissions cannot overlap in time.
-    \item \textbf{Global Modem Demodulation Limit:} Across all $m$ resources, the total number of simultaneous active transmissions at any continuous instant $t \in [0, H]$ must not exceed 8.
-\end{enumerate}
-
-Let $[s_i, f_i)$ represent the scheduled transmission interval of packet $J_i$ on its assigned resource $M_j = \alpha(i)$, where $f_i = s_i + p_{ij}$. The global gateway demodulation occupancy at instant $t$ is:
-\begin{equation}
-\Omega(t) = \sum_{i \in \mathcal{J}_{\text{sched}}} \mathbb{I}(s_i \le t < f_i)
-\end{equation}
-The global hardware constraint requires:
-\begin{equation}
-\label{eq:demod_constraint}
-\Omega(t) \le 8 \quad \forall t \in [0, H]
-\end{equation}
-
-\subsection{Per-Channel Earliest Deadline First (EDF) Timeline}
-\label{subsec:edf_timeline}
-Each machine $M_j \in \mathcal{M}$ runs non-preemptive Earliest Deadline First over its assigned packets $\mathcal{J}_j = \{J_i \in \mathcal{J}_{\text{cand}} \mid \alpha(i) = j\}$: among packets already released at $\text{cursor}_j$, the earliest deadline goes next; if none is released, the earliest release goes next.
-
-To maintain $\Omega(t) \le 8$, we use a Segment Tree with lazy propagation over $[0, H)$. A min-heap coordinates the machines:
-\begin{align}
-s_i &= \max\left(\text{cursor}_j, r_i\right) \\
-f_i &= s_i + p_{ij}
-\end{align}
-If the window $[s_i, f_i)$ contains a time with $\Omega(t) \ge 8$, the tree returns the last such time in $O(\log H)$ and $s_i$ jumps just past it. If no start lets the packet finish by $\min(D_i, H)$, it moves to the machine $j'$ with the earliest feasible finish among those with $p_{ij'} \le w^*$ and $\delta_{j'} + p_{ij'} \le \min(2w^*, H)$. A packet with no such machine is an \emph{offender}. Otherwise the occupancy is updated via $\text{range\_add}(s_i, f_i - 1, +1)$ and $\text{cursor}_j \leftarrow f_i$.
-
-\subsection{Phase 1.5: Greedy Energy Capacity-Constrained Downshifting}
-\label{subsec:phase1_5_energy}
-While Phase 1 produces a balanced assignment $\alpha$ satisfying $C_{\max}^{\text{mach}}(\alpha) \le 2 \cdot \text{OPT}(P)$, it optimizes makespan without explicit regard to radio energy. Because energy grows with the Spreading Factor ($E_{i, \text{SF12}} \gg E_{i, \text{SF7}}$), a packet that Phase 1 placed on a higher SF can move down if the machine capacity budget allows it. Phase 1 can move jobs to higher SFs while balancing load. Phase 1.5 then reduces energy (19.8\% on our benchmark).
-
-We formulate the post-Phase 1 energy optimization problem as follows:
-\begin{align}
-\min_{\alpha^*} \quad & \sum_{i \in \mathcal{J}_{\text{cand}}} E_{\text{cycle}}(i, \alpha^*(i)) \label{opt:energy_obj} \\
-\text{subject to} \quad & \sum_{i: \alpha^*(i) = j} p_{ij} \le 2 w^* \quad \forall j \in \mathcal{M} \label{opt:energy_cap} \\
-& p_{i, \alpha^*(i)} \le w^* \quad \forall i \in \mathcal{J}_{\text{cand}} \label{opt:energy_feas}
-\end{align}
-
-\begin{theorem}[Preservation of the 2-Approximation Upper Bound under Phase 1.5]
-\label{thm:energy_preserves_bound}
-Let $\alpha^*$ be any assignment produced by Phase~1.5 satisfying constraint~\eqref{opt:energy_cap}. Then:
-\begin{equation}
-C_{\max}^{\text{mach}}(\alpha^*) \le 2 \cdot \text{OPT}(P)
-\end{equation}
-Furthermore, the total radio energy is monotonically non-increasing:
-\begin{equation}
-\sum_{i} E_{\text{cycle}}(i, \alpha^*(i)) \le \sum_{i} E_{\text{cycle}}(i, \alpha(i))
-\end{equation}
-\end{theorem}
-\begin{proof}
-By Theorem~\ref{thm:lower_bound}, the critical threshold found by binary search provides a lower bound on the optimum: $\text{OPT}(P) \ge w^*$. Constraint~\eqref{opt:energy_cap} enforces that no machine $j \in \mathcal{M}$ incurs total processing time exceeding $2 w^*$. Therefore:
-\begin{equation}
-C_{\max}^{\text{mach}}(\alpha^*) = \max_{j \in \mathcal{M}} \delta_j(P, \alpha^*) \le 2 w^* \le 2 \cdot \text{OPT}(P)
-\end{equation}
-Because the initial assignment $\alpha$ from Phase 1 already satisfies $\delta_j(P, \alpha) \le 2 w^*$, $\alpha$ is a feasible solution to the constrained optimization problem. Since Phase 1.5 accepts only transitions that yield non-negative energy reduction ($\Delta E \ge 0$), the total energy cannot increase.
-\end{proof}
-
-\subsection{Complete Main Algorithm Pseudocode}
-\label{subsec:main_algorithm}
-The complete end-to-end scheduling framework is formalized in Algorithm~\ref{alg:lorawan_scheduler}. It integrates makespan minimization via $\text{Unsplittable-Truemper}$, capacity-constrained energy downshifting (Phase 1.5), per-machine EDF timeline construction with deadline-aware repair, Segment-Tree demodulation tracking, and priority-based dropping.
-
-\begin{algorithm}[t!]
-\caption{LoRaWAN-Hypercycle-Scheduler$(\mathcal{J}, \mathcal{M}, P, E, H, N_{\text{demod}}^{\max})$}
-\label{alg:lorawan_scheduler}
-\small
-\textbf{Input:} Packet set $\mathcal{J}$ with release times $r_i$, deadlines $D_i$, priorities $\Pi_i$; Resource set $\mathcal{M}$ ($m = N_{\text{ch}} \times N_{\text{sf}}$ pairs); ToA matrix $P$; Energy matrix $E$; Hypercycle $H$; Gateway demodulation limit $N_{\text{demod}}^{\max} = 8$\\
-\textbf{Output:} Feasible schedule $\mathcal{S} = \{(J_i, \alpha(i), s_i, f_i)\}$, Dropped packet set $\mathcal{J}_{\text{drop}}$
-\begin{enumerate}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
-    \item $\mathcal{J}_{\text{cand}} \leftarrow \{J_i \in \mathcal{J} \mid \min_j p_{ij} < \infty\}$, $\mathcal{J}_{\text{drop}} \leftarrow \mathcal{J} \setminus \mathcal{J}_{\text{cand}}$.
-    \item Clamp deadlines: $D_i \leftarrow \min(D_i, H)$ for all $J_i \in \mathcal{J}_{\text{cand}}$.
-    \item \textbf{while} $\mathcal{J}_{\text{cand}} \neq \emptyset$ \textbf{do}
-    \item \quad \textbf{// Phase 1: Unrelated Machine Makespan Minimization}
-    \item \quad Execute binary search over $w \in [w_{\min}, w_{\max}]$ using $\text{Unsplittable-Truemper}$:
-    \item \quad\quad Find assignment $\alpha: \mathcal{J}_{\text{cand}} \to \mathcal{M}$ and critical threshold $w^*$.
-    \item \quad\quad Compute machine makespan $M_{\text{span}} \leftarrow \max_{j \in \mathcal{M}} \sum_{i: \alpha(i)=j} p_{ij}$.
-    \item \quad \textbf{if} $M_{\text{span}} > H$ \textbf{then}
-    \item \quad\quad Identify candidate packet with lowest priority: $J^* \leftarrow \arg\min_{J_i \in \mathcal{J}_{\text{cand}}} (\Pi_i, -D_i, i)$.
-    \item \quad\quad $\mathcal{J}_{\text{drop}} \leftarrow \mathcal{J}_{\text{drop}} \cup \{J^*\}$, $\mathcal{J}_{\text{cand}} \leftarrow \mathcal{J}_{\text{cand}} \setminus \{J^*\}$.
-    \item \quad\quad \textbf{continue} \Comment{Restart Phase 1 with reduced candidate set}
-    \item \quad \textbf{end if}
-    \item \quad \textbf{// Phase 1.5: Greedy Energy Capacity-Constrained Downshifting}
-    \item \quad $\alpha \leftarrow \text{Greedy Energy-Downshift}(\mathcal{J}_{\text{cand}}, \mathcal{M}, P, E, \alpha, w^*, H)$.
-    \item \quad \textbf{// Phase 2: Chronological EDF Placement with Segment Tree Demodulation Tracking}
-    \item \quad \textbf{while} $\mathcal{J}_{\text{cand}} \neq \emptyset$ \textbf{do}
-    \item \quad\quad Initialize lazy Segment Tree over $[0, H]$ and channel cursors $\text{cursor}_j \leftarrow 0$.
-    \item \quad\quad Simulate chronological placement across all channels using min-heap priority queue.
-    \item \quad\quad Identify offenders $\mathcal{V}$: packets that fit on no machine within their deadline.
-    \item \quad\quad \textbf{if} $\mathcal{V} = \emptyset$ \textbf{then}
-    \item \quad\quad\quad Construct schedule $\mathcal{S} \leftarrow \{(J_i, \alpha(i), s_i, f_i) \mid J_i \in \mathcal{J}_{\text{cand}}\}$.
-    \item \quad\quad\quad \textbf{return} ($\mathcal{S}, \mathcal{J}_{\text{drop}}$)
-    \item \quad\quad \textbf{end if}
-    \item \quad\quad $\mathcal{B} \leftarrow$ scheduled packets that overlap the window of an offender, on a machine it could use (or on any machine if all demodulation paths are full in that window).
-    \item \quad\quad Drop lowest priority: $J^* \leftarrow \arg\min_{J_i \in \mathcal{V} \cup \mathcal{B}} (\Pi_i, -D_i, i)$.
-    \item \quad\quad $\mathcal{J}_{\text{drop}} \leftarrow \mathcal{J}_{\text{drop}} \cup \{J^*\}$, $\mathcal{J}_{\text{cand}} \leftarrow \mathcal{J}_{\text{cand}} \setminus \{J^*\}$.
-    \item \quad\quad Prune $J^*$ from $\alpha$ and retry Phase 2 directly without re-running Phase 1.
-    \item \quad \textbf{end while}
-    \item \textbf{end while}
-    \item \textbf{return} ($\emptyset, \mathcal{J}_{\text{drop}}$) \Comment{All packets dropped}
-\end{enumerate}
-\end{algorithm}
-
-\subsection{Hierarchical Cyclic Executive Architecture and Inter-Cycle Carryover Buffer}
-\label{subsec:cyclic_executive}
-
-In real-world LoRaWAN deployments, traffic is inherently periodic and runs indefinitely across repeating major hypercycles $H = \text{lcm}(T_k)$. However, scheduling over a monolithic hypercycle horizon can incur latency accumulation for high-frequency streams and lacks adaptive recovery when transient RF bursts occur. To solve this, our framework implements a hierarchical \textbf{Cyclic Executive Architecture} supporting both uniform (homogeneous) and variable-length (heterogeneous) minor frames:
-
-\begin{enumerate}
-    \item \textbf{Macro and Micro Time Horizon Partitioning:} The major hypercycle $H$ is partitioned into $K$ minor operational dispatch frames of duration $\tau_k$ ($k \in \{0, 1, \dots, K-1\}$):
-    \begin{itemize}
-        \item \textbf{Homogeneous (Uniform) Frames:} All minor cycles share an identical duration $\tau_k = \tau$, where $H = K \cdot \tau$ and $H \pmod \tau = 0$.
-        \item \textbf{Heterogeneous (Variable-Length) Frames:} Minor cycle durations may differ ($\tau_0, \tau_1, \dots, \tau_{K-1}$ with $\tau_k > 0$) to align with multi-rate physical sensor activation epochs, subject to the partition invariant:
-        \begin{equation}
-        \sum_{k=0}^{K-1} \tau_k = H
-        \end{equation}
-    \end{itemize}
-    In both cases, frame boundaries are defined by $t_0 = 0$ and $t_{k+1} = t_k + \tau_k$, establishing mutually disjoint execution windows $[t_k, t_{k+1})$ for all $k \in \{0, \dots, K-1\}$.
-    
-    \item \textbf{Inter-Cycle Carryover Buffer with Slack Viability Filtering:} Under periodic LoRaWAN traffic, deadlines are governed by the stream period: $D_i = r_i + T_i$. When a sensor stream has period $T_i > \tau_k$ (e.g., $T_i \in \{20, 50, 100\}\text{ s}$ with $\tau_k \in [10, 25]\text{ s}$), a packet dropped in minor frame $k$ due to transient demodulator or channel contention does not immediately constitute a deadline violation.
-    
-    A dropped packet $J_i$ is eligible for deferral into minor frame $k+1$ if and only if its earliest possible finish time in frame $k+1$ is strictly within its hard deadline:
-    \begin{equation}
-    t_{k+1} + \min_{j \in \mathcal{M}} p_{ij} \le D_i \quad \text{and} \quad h_i + 1 \le h_{\max} \quad \text{and} \quad t_{k+1} < H
-    \end{equation}
-    where $t_{k+1}$ is the start time of frame $k+1$, and $h_i$ denotes the number of carryover hops traversed by $J_i$. If this condition is violated, the packet is discarded as an unrecoverable drop.
-    
-    \item \textbf{Fair Carryover Without Priority Distortion:} In our default implementation, carryover packets retain their intrinsic priority ($\Delta_{\Pi} = 0.0$):
-    \begin{equation}
-    \Pi'_i = \Pi_i
-    \end{equation}
-    ensuring that deferred packets do not unfairly preempt newly arriving critical real-time alerts or artificially distort deadline-monotonic queue discipline.
-\end{enumerate}
-
-\subsection{Constructive admission within a frame}
-For each trial set let $a_i=\min_j p_{ij}$ and $L=\max(\max_i a_i,\lceil\sum_i a_i/m\rceil)$. Every assignment spends at least $a_i$ on packet $i$, so $L\leq\mathrm{OPT}$ for the machine-load objective.
-
-The fast path processes packets in deadline order. It chooses a finite machine option with duration at most $L$ and resulting load at most $2L$. The start is the latest of release, machine availability and earliest receiver availability. The finish must fit both the packet deadline and the frame. With energy enabled, the first preference among eligible placements is lower modeled energy. The scheduler keeps the complete placement as the admission witness.
-
-Inductively each appended interval respects its time window and starts after the previous use of both resources. Each receiver lane serves one packet at a time, so occupancy stays within the configured limit. The load check gives $C_{\max}^{\mathrm{mach}}\leq 2L\leq 2\mathrm{OPT}$ on this trial set. When construction fails, the scheduler tries the full packing algorithm and retains the previous successful schedule if the new candidate is deferred or dropped.
-
-Three packets of 4 ms restricted to one of three machines illustrate the error in the former rule. With release zero, deadline and frame length 10 ms, and three receivers, $L=4$ ms. The former test accepted because $2L=8$ ms, although the only usable machine needs 12 ms. Gairing et al., Theorem 3.4, bounds assignment load against the optimum. It supplies no deadline admission test.
-
-\begin{theorem}[Preservation of the 2-Approximation Guarantee and RF Invariants under Homogeneous and Heterogeneous Cyclic Scheduling]
-\label{thm:cyclic_guarantee}
-For any minor frame $k \in \{0, \dots, K-1\}$ of duration $\tau_k$ with candidate packet set $\mathcal{J}^{(k)}$ (comprising new arrivals released in $[t_k, t_{k+1})$ and viable carried-over packets), the cyclic executive scheduler guarantees:
-\begin{enumerate}
-    \item \textbf{Per-Frame 2-Approximation:} The maximum machine load satisfies:
-    \begin{equation}
-    C_{\max}^{(k)} \le 2 w_k^* \le 2 \cdot \text{OPT}_k \quad \text{and} \quad C_{\max}^{(k)} \le \tau_k
-    \end{equation}
-    where $\text{OPT}_k$ is the optimum makespan on $\mathcal{M}$ for the packets of the last Phase 1 run in frame $k$. The bound $C_{\max}^{(k)} \le \tau_k$ comes from the scheduler's drop check, not from $2\,\text{OPT}_k \le \tau_k$, which can be false.
-    \item \textbf{Global RF Invariant Preservation:} Because minor frame timelines are mutually disjoint ($[t_k, t_{k+1}) \cap [t_l, t_{l+1}) = \emptyset$ for $k \ne l$), per-channel non-preemption and gateway demodulation occupancy:
-    \begin{equation}
-    \Omega(t) \le N_{\text{demod}}^{\max} = 8, \quad \forall t \in [0, H]
-    \end{equation}
-    hold continuously and unconditionally across the entire global hypercycle.
-\end{enumerate}
-\end{theorem}
-
-\begin{proof}
-A frame dispatched from the constructive test satisfies the bound directly by the load check above, with $w_k^*=L$ for its admitted set. In a frame dispatched from full packing, candidate packets $\mathcal{J}^{(k)}$ are assigned via Algorithm~\ref{alg:lorawan_scheduler} over the local horizon $\tau_k$. By Theorem~\ref{thm:overall_2approx}, Phase 1 produces an assignment with load bounded by $2 w_k^* \le 2 \cdot \text{OPT}_k$. By Theorem~\ref{thm:energy_preserves_bound}, Phase 1.5 keeps every machine load at most $2 w_k^*$, and the Phase 2 repair and packet drops cannot raise it above that value. Because all transmissions assigned to frame $k$ terminate before $t_{k+1}$, no RF transmission overlaps or demodulation spillover can occur across frame boundaries. Thus, global physical constraints and the 2-approximation makespan bound are preserved across all frames, whether durations $\tau_k$ are uniform or variable.
-\end{proof}
-
-\section{A Proven Lower Bound on the Optimal Makespan}
-\label{sec:schedulability_certificate}
-
-The ToA matrix alone gives a lower bound on $\text{OPT}$ that can disprove feasibility before scheduling. Let $a_i = \min_j p_{ij}$ and $r_j = \max_i \, a_i / p_{ij}$, taken over finite entries.
-
-\begin{theorem}[Lower Bound]
-\label{thm:lower_bound_closed}
-Let $F_j$ be the total processing time on $M_j$ of jobs that have $M_j$ as their only usable machine. Then:
-\begin{equation}
-\text{OPT}(P) \ge \max\left( \max_i a_i, \; \max_j F_j, \; \left\lceil \frac{\sum_i a_i}{\sum_j r_j} \right\rceil \right)
-\end{equation}
-\end{theorem}
-\begin{proof}
-The first two terms are immediate. For the third, let $x$ be any fractional assignment with machine loads at most $L$. Since $a_i \le r_j p_{ij}$ for every usable pair,
-$\sum_i a_i = \sum_{i,j} x_{ij} a_i \le \sum_j r_j \sum_i x_{ij} p_{ij} \le L \sum_j r_j$. Thus $L \ge \sum_i a_i / \sum_j r_j$, and $\text{OPT}$ is an integer.
-\end{proof}
-Because $r_j \le 1$, the third term is at least the average bound $\lceil \sum_i a_i / m \rceil$. If this bound exceeds $H$, some packet must be dropped. If it does not, nothing is proven: deadlines and the demodulation limit still require the scheduler. In particular, a workload of 100 packets released at $t=0$ with 100~ms deadlines has a low load bound, yet the scheduler drops most of them. Our implementation therefore reports only ``infeasible'' or ``undecided''.
-
-A further bound groups jobs with the same eligible set $S$. Their total minimum airtime divided by $|S|$ is a lower bound. The largest rounded group bound on the default matrix is 1237 ms.
-
-\section{Implementation cost}
-The published inner-loop bound uses incremental edge lists. Our Python implementation rebuilds the live level graph after each push. With $S=n+m+A$, at most $m$ phases and at most $A$ edge-consuming pushes per phase give a conservative $O(mS^2\log(2+S))$ inner-loop bound, counting arithmetic operations. Dense matrix scans cost $O(nm)$. Phase 1 performs $O(m\log(2+m))$ outer iterations per threshold and $O(\log(2+\sum_i a_i))$ threshold probes. Each drop can trigger a retry.
-
-For $q$ candidates the constructive admission test costs $O(q\log(2+q)+qm)$, including deadline sorting and scanning resources. Each frame tests successive trial sets. Wall-clock cost also reflects unsuccessful trials that invoke full packing.
-
-\section{Experimental Performance and Empirical Validation}
-\label{sec:experiments}
-
-\subsection{Benchmark Configuration and Methodology}
-We simulated an EU868-style LoRaWAN uplink with the following parameters. The airtime-to-period eligibility filter models a per-device average duty budget. RF interference, link losses, clock error and time-off enforcement across successive transmissions require separate evaluation. Packet delivery ratio here denotes the fraction scheduled by deadline.
-\begin{itemize}
-    \item $N_{\text{ch}} = 8$ carrier frequencies ($868.1$ to $868.5\text{ MHz}$, plus 5 additional channels).
-    \item $N_{\text{sf}} = 6$ quasi-orthogonal spreading factors ($\text{SF}_7$ to $\text{SF}_{12}$).
-    \item Total logical machines: $m = 8 \times 6 = 48$.
-    \item Hardware demodulation capacity: $N_{\text{demod}}^{\max} = 8$ concurrent paths.
-    \item Hypercycle duration: $H = 100\text{ seconds} = 100{,}000\text{ ms}$.
-    \item Traffic workload: 50 independent end-devices generating harmonic traffic with periods $T \in \{10, 20,$ $50, 100\}\text{ s}$ and application payloads $L \in \{10, 20, 30, 50\}\text{ bytes}$. With the 1\% duty-cycle rule, this produces $n = 224$ packet instances.
-    \item Two deadline settings: $D_i = r_i + T_i$ (\emph{period mode}, the default) and $D_i = r_i + 1.5 \times \text{ToA}_{\text{SF7}}$ (\emph{slack mode}, a stress setting).
-\end{itemize}
-
-\subsection{Approximation Ratio Against the Optimum}
-The guarantee $C_{\max}^{\text{mach}}(\alpha) \le 2 w^* \le 2\,\text{OPT}$ refers to $\text{OPT}$ of the packets in the last Phase 1 run. On all $n = 224$ packets, $w^* = 1{,}075$~ms and the machine load is $2{,}145$~ms. This gives $2{,}145 / 1{,}075 = 1.995$ against the lower bound on $\text{OPT}$.
-
-\paragraph{Exact certificate on the default matrix.}
-Only eight SF7 machines can process 60, 20, 20 and 25 jobs of durations 62, 72, 88 and 119 ms respectively. These jobs require 9895 ms. With capacity 1237 per machine their loads must be seven copies of 1237 and one of 1236. Enumerating the nonnegative solutions to $62a+72b+88c+119d=t$ gives $a\le5$ at $t=1237$ and $a\le10$ at $t=1236$. This permits only 45 of the required 60 shortest jobs. Thus $\mathrm{OPT}\ge1238$.
-
-A matching assignment uses the highest eligible SF for every packet. The SF7 count vectors in the airtime order above are $(0,0,10,3)$, $(0,2,7,4)$, three copies of $(7,0,1,6)$ and three of $(13,6,0,0)$. At SF8 the airtimes are $(165,134,114)$ and the vectors are $(5,1,2)$, two copies of $(3,4,1)$, $(2,4,3)$ and four of $(3,3,2)$. For each higher SF, assign packets longest first to the least-loaded channel. The peaks at SF9 through SF12 are 576, 1195, 988 and 0 ms. All 224 jobs fit at 1238 ms. The measured assignment ratio is therefore $2145/1238=1.733$ to three decimals.
-
-The bound does not extend to the subset that survives dropping. Dropping packets can lower $\text{OPT}$ below $w^*$, so the load need not stay within $2\,\text{OPT}$ of the scheduled subset alone.
-
-\subsection{Four deadline-aware scheduling baselines}
-\label{subsec:deadline_baselines_eval}
-The cyclic scheduler is compared with First-Fit, Next-Fit, earliest deadline first (EDF), and SF-Greedy. First-Fit restarts the machine scan for each packet. Next-Fit resumes at the last successful machine and wraps once. EDF selects the feasible placement that finishes earliest, and SF-Greedy tries the lowest eligible spreading factor first. All four baselines enforce release times, deadlines, machine exclusion and the gateway demodulation limit.
-
-On the periodic benchmark, all 224 packets received a feasible placement. Last finish measures the final completion time; peak load sums assigned airtime on the busiest machine.
 \begin{center}
-\small
-\resizebox{\columnwidth}{!}{\begin{tabular}{lrrrr}
-\toprule
-Policy & On time & Last finish (ms) & Peak load (ms) & Energy (mJ) \\
-\midrule
-Cyclic (project) & 224 & 90,124 & 2,373 & 5,893.6 \\
-First-Fit & 224 & 90,692 & 17,614 & 5,819.6 \\
-Next-Fit & 224 & 90,692 & 17,614 & 5,819.6 \\
-EDF & 224 & 90,150 & 2,452 & 5,819.6 \\
-SF-Greedy & 224 & 90,692 & 17,614 & 5,819.6 \\
-\bottomrule
-\end{tabular}}
+{\large B.Tech Project Report}\par\bigskip
+{\LARGE\bfseries Real-Time Packet Scheduling in LoRaWAN\par}
+\smallskip
+{\large Assignment, deadline admission and receiver capacity}\par\bigskip
+{\large Harshal Maru}\quad Roll No.\ 2303113\par
+Under the guidance of Professor Niraj Kumar\par
+December 2026
+\end{center}
+\begin{abstract}
+How should a gateway schedule packets when the airtime of a packet depends on its spreading factor and several channels share the same receivers? We first assign packets to channel and spreading-factor pairs and bound the largest assigned load using the combinatorial algorithm of Gairing, Monien and Woclaw. We then allow energy-saving changes that preserve this bound. The remaining problem is to find an uninterrupted transmission interval between each packet's release and deadline. We prove that accepting a frame only after constructing its timetable respects every admitted packet's deadline and the shared receiver limit. A counterexample shows why a bound on load alone cannot justify admission. We give necessary conditions on the demand in any time interval and distinguish scheduling a first attempt from delivering its packet. Experiments with up to 50,000 offered packets compare the scheduling policies and examine how much critical admission depends on the EDF tie rule.
+
+\end{abstract}
+\tableofcontents
+\clearpage
+\section{Introduction}
+A LoRaWAN gateway can listen on several frequency channels and spreading factors. A packet's airtime depends on the selected spreading factor, while the gateway has a finite number of receiver paths shared across the channels. Allocating packets evenly can therefore control congestion on individual resources without resolving a conflict between two deadlines. The central problem is to connect an assignment rule with a timetable whose feasibility can be proved.
+
+The starting point is scheduling on unrelated parallel machines: each packet is a job, each permitted channel and spreading-factor pair is a machine, and the processing time depends on the pair. The combinatorial algorithm of Gairing, Monien and Woclaw~\cite{gairing} supplies the approximation theorem for assignment. The project extends this framework with energy-aware moves, nonpreemptive slot placement, priority-based dropping and a cyclic admission rule. The analysis follows the packet set through each operation, since deleting a packet can change the optimum against which a bound is measured.
+
+Two further questions arise when resources are scarce. Which conditions rule out serving all packets within their deadline windows? What can a feasible schedule imply about reception if a transmission may be lost? The final sections answer these questions through interval-capacity inequalities and a separate model for first attempts and retries.
+\section{Problem statement and system model}\label{sec:model}
+\subsection{Packets, resources and feasible timetables}
+Let $\mathcal C$ be the set of frequency channels and $\mathcal F$ the set of permitted spreading factors. One machine is one pair $j=(c,s)\in M=\mathcal C\times\mathcal F$. There are $m=|\mathcal C|\,|\mathcal F|$ machines and $K\ge1$ shared receiver paths. Each machine can carry one packet at a time. For example, eight channels and six spreading factors give 48 logical choices. A gateway with eight receivers can use at most eight of these choices simultaneously.
+
+Let $J$ be the set of packet instances. For a periodic stream $u$ of period $T_u$, relative deadline $d_u\le T_u$ and first release at zero, instance $i=(u,h)$ has
+\begin{equation}
+ r_i=hT_u,\qquad D_i=r_i+d_u,\qquad h=0,1,\ldots,\quad r_i<H .
+ \label{eq:period}
+\end{equation}
+The default relative deadline is one period. For integer periods, $H_{\rm per}=\operatorname{lcm}_u T_u$ is the time after which the release pattern repeats. A scheduler may also receive a finite planning horizon $H$ or an explicit list of windows. The results below use the supplied $r_i,D_i$ and do not require $H$ to be a hyperperiod.
+
+Each packet has priority $\Pi_i$. The matrix $P=(p_{ij})$ records its airtime for each choice, with $p_{ij}=\infty$ for an ineligible pair.
+
+Assume integer time slots, positive finite airtimes, and $H>0$. For horizon $H$, the scheduler returns admitted set $S\subseteq J$, assignment $\alpha$, and half-open intervals $[s_i,f_i)$ such that
+\begin{align}
+r_i\le s_i,\qquad f_i=s_i+p_{i,\alpha(i)}&\le\min(D_i,H) && (i\in S),\label{eq:windows}\\
+[s_i,f_i)\cap[s_k,f_k)&=\varnothing && (i\ne k,\ \alpha(i)=\alpha(k)),\\
+\Omega(t)=\sum_{i\in S}\mathbf 1\{s_i\le t<f_i\}&\le K && (0\le t<H).\label{eq:occupancy}
+\end{align}
+An interval ending at time $t$ frees its receiver for another packet starting at $t$.
+
+\begin{definition}[Load and calendar span]
+For a fixed nonempty packet set $Q$, write
+\[
+\delta_j(\alpha)=\sum_{i\in Q:\,\alpha(i)=j}p_{ij},\quad
+ C_{\rm load}(\alpha)=\max_j\delta_j(\alpha),\quad
+ \mathrm{OPT}(Q)=\min_{\alpha}C_{\rm load}(\alpha).
+\]
+The minimum ranges over eligible assignments of all of $Q$. For an empty packet set take both peak load and optimum to be zero. A timetable has a separate quantity, $C_{\rm time}=\max_{i\in S} f_i$. Waiting for a release increases calendar span without adding any airtime to a machine.
+\end{definition}
+The approximation objective is $C_{\rm load}$ on a fixed set. For a designated critical subset $G\subseteq J$, the two admission measures are $|S|$ and $|S\cap G|/|G|$ when $G$ is nonempty. An unplaced packet and a packet lost after transmission have different outcomes.
+
+\subsection{Building the airtime and energy matrices}
+The first input the assignment algorithm needs is the time for which each possible transmission would occupy its machine. Let $L_i$ be the PHY payload length in bytes. With $a$ application bytes and $o$ optional header bytes, the project's uplink format uses $L_i=12+o+a+\mathbf1_{\{a>0\}}$. The last byte is the port field when application data are present.
+
+For machine $j=(c,s)$ with bandwidth $B$ in hertz and $n_{\rm pre}$ programmed preamble symbols, the symbol and preamble times in seconds are~\cite{semtech}
+\begin{equation}
+ T_{\rm sym}=\frac{2^s}{B},\qquad
+ T_{\rm pre}=(n_{\rm pre}+4.25)T_{\rm sym}.
+ \label{eq:symbols}
+\end{equation}
+Let $c_r\in\{1,2,3,4\}$ select coding rate $4/(4+c_r)$. Write $z=1$ when the payload CRC is enabled, $h=1$ for an implicit header and $e=1$ for low-data-rate optimization. The number of payload symbols and total airtime are
+\begin{align}
+ N_{\rm pay} &=
+ 8+(4+c_r)\max\!\left\{0,\left\lceil
+ \frac{8L_i-4s+28+16z-20h}{4(s-2e)}
+ \right\rceil\right\},\label{eq:payload}\\
+ t_{ij} &= T_{\rm pre}+N_{\rm pay}T_{\rm sym},\qquad
+ q_{ij}=\lceil 1000t_{ij}\rceil\ \text{ms}.\label{eq:airtime}
+\end{align}
+For the project's default header and coding settings, $h=0$, $z=c_r=1$, $n_{\rm pre}=8$ and $e=\mathbf1_{\{T_{\rm sym}>0.016\,{\rm s}\}}$. Increasing $s$ by one doubles the time for one symbol at fixed bandwidth. The number of payload symbols can also change, which is why the scheduler computes the complete airtime for each spreading factor.
+
+Write $T_i$ for the period of packet $i$'s stream, measured in ms. Given a modeled airtime fraction $\eta$, the matrix used for scheduling is
+\begin{equation}
+ p_{ij}=
+ \begin{cases}
+ q_{ij},& j\text{ is permitted and }q_{ij}\le\eta T_i,\\
+ \infty,&\text{otherwise}.
+ \end{cases}\label{eq:mask}
+\end{equation}
+The default $\eta=0.01$ limits the airtime charged to one period. Enforcing a minimum time off between individual transmissions would require a separate constraint.
+
+The second matrix assigns an energy cost to the same choice. Let $\mathcal X$ consist of processing, sensing, transmission, the two receive-window waits and the two listening intervals. Write $t_x$ in seconds, $I_x$ in amperes and supply voltage $V$ in volts. With modeled cycle length $T_{\rm cyc}$ and $t_{\rm tx}=t_{ij}$ for PHY airtime, the state model~\cite{casals} gives
+\begin{align}
+ t_{\rm sleep}&=\max\!\left(0,T_{\rm cyc}-\sum_{x\in\mathcal X}t_x\right),\nonumber\\
+ E_{ij}&=1000 V\!\left(\sum_{x\in\mathcal X} I_xt_x+
+                     I_{\rm sleep}t_{\rm sleep}\right)\quad\text{mJ}.
+ \label{eq:energy}
+\end{align}
+Thus \eqref{eq:airtime} rounds up to reserve whole scheduling slots, while \eqref{eq:energy} uses the unrounded transmission duration. Each listening interval has a fixed modeled duration. The gateway reserves a receiver only for the uplink. Summing $E_{ij}$ gives a per-packet cost estimate even if some modeled device cycles overlap.
+
+\section{Subproblem 1: assigning whole packets to machines}
+\subsection{Bounds before scheduling}
+Suppose $Q$ is nonempty and each packet in $Q$ has at least one eligible machine. Write $A_i=\{j:p_{ij}<\infty\}$, $a_i=\min_{j\in A_i}p_{ij}$ and $W=\sum_i a_i$. Two immediate lower bounds are the longest individual minimum and the average minimum work per machine:
+\[
+ L_0=\max\!\left(\max_i a_i,\,\left\lceil W/m\right\rceil\right)
+ \le \mathrm{OPT}(Q).
+\]
+The following refinement accounts for machines that are slow or unavailable for particular packets.
+
+\begin{theorem}[Eligibility and speed lower bounds]\label{th:lower}
+Let $F_j$ be the total airtime of packets restricted to machine $j$. Set $u_j=\max_{i:j\in A_i} a_i/p_{ij}$, taking zero on an unused machine. For every nonempty machine subset $B$,
+\[
+ \mathrm{OPT}(Q)\ \ge\
+ \max\left\{\max_i a_i,\ \max_j F_j,\
+ \left\lceil W/\sum_j u_j\right\rceil,\
+ \left\lceil\frac{\sum_{i:A_i\subseteq B}a_i}{|B|}\right\rceil\right\}.
+\]
+\end{theorem}
+\begin{proof}
+For an assignment of peak $C$, a single job requires at least $a_i$ and every forced job contributes its entire airtime to its only machine. Also
+$W=\sum_j\sum_{i:\alpha(i)=j}a_i\le\sum_j u_j\delta_j\le C\sum_j u_j$.
+Jobs restricted to $B$ must fit within its $|B|C$ units of capacity. Divide by the corresponding capacities and round up since $C$ is an integer. Since $u_j\le1$, the speed bound is at least the average-work bound.
+\end{proof}
+\subsection{What a fractional assignment can tell us}
+At trial load $w$, put $A_i(w)=\{j\in A_i:p_{ij}\le w\}$. To see what makes assignment difficult, first allow a packet to be divided. Let $x_{ij}$ be the fraction of packet $i$ sent to $j$. The threshold relaxation of Lenstra, Shmoys and Tardos~\cite{lst} asks whether
+\begin{align}
+ \sum_{j\in A_i(w)}x_{ij}&=1 && (i\in Q),\label{eq:lpjob}\\
+ \sum_{i:\,j\in A_i(w)}p_{ij}x_{ij}&\le w && (j\in M),\label{eq:lpload}\\
+ x_{ij}&\ge0 && (j\in A_i(w)).\nonumber
+\end{align}
+With binary $x_{ij}$ these are exactly the constraints for assigning every packet with peak load at most $w$. The relaxation keeps the machine capacities but permits fractions that a transmitter cannot send independently.
+
+\begin{lemma}[Fractional lower bound]\label{lem:lp}
+Let $w_{\rm LP}$ be the smallest integer threshold for which \eqref{eq:lpjob}--\eqref{eq:lpload} are feasible. Then $L_0\le w_{\rm LP}\le\mathrm{OPT}(Q)$.
+\end{lemma}
+\begin{proof}
+At a feasible threshold every packet has a surviving edge, hence $\max_i a_i\le w$. Multiply \eqref{eq:lpjob} by $a_i$, sum over packets and use $a_i\le p_{ij}$ on each surviving edge. Equation~\eqref{eq:lpload} then gives $W\le mw$. These are the two terms of $L_0$. Conversely, take an optimal whole-packet assignment and set $x_{i,\alpha(i)}=1$, with all other entries zero. This satisfies both equations at $w=\mathrm{OPT}(Q)$.
+\end{proof}
+The scheduler uses $L_0$ to start its search and constructs integral assignments by moving whole packets. The LP explains the lower-bound comparison. Deadlines and receiver conflicts enter only when intervals are chosen.
+
+\subsection{The threshold graph and reduced costs}
+For an integer trial value $w$, retain options with $p_{ij}\le w$. If any row becomes empty, its packet alone proves $\mathrm{OPT}(Q)>w$. Otherwise initialize each packet on a fastest eligible machine. At the current assignment $\alpha$, a backward arc $j\to i$ removes packet $i$ from $j=\alpha(i)$ and a forward arc $i\to k$ puts it on another eligible machine. A machine-to-machine path can therefore describe several whole-packet moves. Partition machines by current load:
+\[
+ M^-=\{j:\delta_j\le w\},\qquad M^0=\{j:w<\delta_j\le2w\},\qquad
+ M^+=\{j:\delta_j>2w\}.
+\]
+A successful test only needs $M^+=\varnothing$. The gap between $w$ and $2w$ allows a sink with load at most $w$ to accept one whole packet.
+
+The generalized-flow construction gives edge $i\to j$ multiplicative gain $p_{ij}$. For shortest paths use $b=1+1/m$, cost $c_{ij}=\lfloor\log_b p_{ij}\rfloor$ and rounded gain $\gamma_{ij}=b^{c_{ij}}$. A reverse edge uses cost $-c_{ij}$ and gain $1/\gamma_{ij}$. Thus $\gamma_{ij}\le p_{ij}<b\gamma_{ij}$; gains multiply along a path and log costs add. All capacity tests and load updates still use the original airtimes. The units explain the direction of a residual arc. In the rounded network a job sends one unit, which becomes $\gamma_{ij}$ units of machine load. The following table gives capacity in units at the \emph{tail} of the arc.
+\begin{center}\small
+\begin{tabular}{@{}llccc@{}}\toprule
+Arc & When available & Residual capacity & Gain & Cost\\\midrule
+$i\to j$ & $j\in A_i(w)$, $j\ne\alpha(i)$ & $1$ & $\gamma_{ij}$ & $c_{ij}$\\
+$j\to i$ & $j=\alpha(i)$ & $\gamma_{ij}$ & $1/\gamma_{ij}$ & $-c_{ij}$\\
+\bottomrule\end{tabular}
+\end{center}
+Removing a job from $j$ therefore restores one job unit, which can be sent to another machine. For a path $P'$, its rounded gain is $\gamma(P')=b^{\sum_{e\in P'}c_e}$.
+
+\begin{lemma}[Feasible potentials]\label{lem:pot}
+With reduced cost $c^\pi_{uv}=c_{uv}-\pi(u)+\pi(v)$, every residual arc has nonnegative reduced cost at initialization and after each shortest-path update and admissible push.
+\end{lemma}
+\begin{proof}
+Initialize machine potentials to zero and job potential $\pi(i)=c_{i,\alpha(i)}$. A backward arc has reduced cost zero, and any other machine costs at least as much as the fastest one. Let $d(u)$ be shortest reduced-cost distance to any sink. For an arc between reachable nodes, $d(u)\le c^\pi_{uv}+d(v)$, so adding $d$ to $\pi$ preserves nonnegativity. Unreachable nodes take the largest finite distance. No unreachable node has an arc to a reachable node, and an arc in the other direction satisfies the same inequality. Shortest-path arcs become tight. Reversing a tight arc leaves its reversed reduced cost zero. Summing reduced costs around a cycle cancels all potentials, so every residual cycle has rounded gain at least one.
+\end{proof}
+
+\subsection{Blocking flow on whole packets}
+In the tight graph, reverse breadth-first search gives each node its shortest hop distance $h$ to a sink. Only arcs that descend one level and still lead to a sink are live. A machine is \emph{helpful} if sending its first live packet leaves at least $w+1$ units of work. Start at a lowest-height helpful machine, pass a packet to the next machine, and end as soon as the receiving load stays within $2w$. If acceptance alone overloads an intermediate machine, that machine forwards its first live job in the same push.
+
+For example, along $j_0\to i_1\to j_1\to i_2\to j_2$, machine $j_1$ receives $i_1$ and gives up $i_2$. Using the original airtimes, the new loads are
+\begin{equation}
+ \delta'_{j_0}=\delta_{j_0}-p_{i_1j_0},\quad
+ \delta'_{j_1}=\delta_{j_1}+p_{i_1j_1}-p_{i_2j_1},\quad
+ \delta'_{j_2}=\delta_{j_2}+p_{i_2j_2}.
+ \label{eq:exchange}
+\end{equation}
+The middle machine can make room through the exchange even if it could not keep the arriving job on its own.
+
+\begin{lemma}[Helpful paths and load invariance]\label{lem:load}
+A live shortest path from an overloaded source permits a helpful push. After any sequence of such pushes, an initially underloaded machine has at least its initial load, an initially middle-band machine is still in $[w+1,2w]$, and an initially overloaded machine has at most its initial load.
+\end{lemma}
+\begin{proof}
+An overloaded source can give any one eligible job and retain at least $w+1$. Select a helpful machine of minimum height. Downstream machines of smaller positive height on the chosen live path are not helpful. If such a machine has current load $d$, outgoing duration $q$, and incoming duration $p$, then $d-q\le w$. If $d+p>2w$, exchanging the two gives $w+1\le d+p-q\le 2w$ because $p,q\le w$. It can therefore forward the job. Height decreases at every step, and an original sink still live can accept the incoming job. A push decreases the starting load while leaving it above $w$, keeps each interior load in the middle band, and increases the terminal load only up to $2w$. Applying this observation inductively proves the three inequalities.
+\end{proof}
+
+\begin{theorem}[Blocking property and published inner-loop cost]\label{th:block}
+Within the chosen admissible subgraph the blocking routine ends with no path from a remaining overloaded machine to an underloaded one. The incremental edge-list algorithm uses $O(mA)$ operations for $A$ eligible pairs~\cite{gairing}.
+\end{theorem}
+\begin{proof}
+In one breadth-first phase all pushed arcs reverse and point uphill with respect to its old heights. Losing a sink or a source cannot create a shorter path. While any minimum-length path survives, Lemma~\ref{lem:load} permits another push. At least one live arc disappears per push. When all paths of that length are blocked, every remaining path is strictly longer: a path of the old minimum length would have to descend exactly one level at every step, entirely on live arcs. A simple machine-to-machine path has even length at most $2(m-1)$, so there are at most $m$ phases. With incrementally maintained live-edge and helpful-machine lists, edge visits, reversals and deletions charge $O(A)$ work per phase as in the published algorithm. The Python implementation's cost is discussed separately in Section~\ref{sec:cost}.
+\end{proof}
+
+\subsection{Why an unsuccessful threshold test is a certificate}
+The outer loop computes distances to sinks, updates potentials, and restricts the next blocking flow to shortest paths from the reachable overloaded sources of minimum updated potential. Selecting these sources is essential to the next lemma. Here path cost refers to the original integer log costs.
+
+\begin{lemma}[Path gains from overloaded machines, after Gairing et al.]\label{lem:gain}
+Every residual machine-to-machine path starting at a currently overloaded machine has rounded gain at least one.
+\end{lemma}
+\begin{proof}
+Initially each two-edge move replaces a fastest choice, so its log cost is nonnegative. For a subsequent phase, let $d_S(v)$ be the minimum cost from any current overloaded source to $v$. By induction $d_S(j)\ge0$ for reachable machines and $d_S(j)=0$ at an overloaded source. Every arc on a globally shortest source-to-sink path is tight for these labels: a cheaper prefix would yield a cheaper walk to a sink, and cycles have nonnegative cost. The selected paths are precisely of this minimum cost. Reversing any of their tight arcs preserves $d_S(v)\le d_S(u)+c_{uv}$ in the new orientation. All reversed endpoints were already reachable. By Lemma~\ref{lem:load} no new overloaded machine is created. Telescoping from any remaining source $j$ to a machine $k$ bounds each new path cost below by $d_S(k)-d_S(j)\ge0$. Exponentiation in base $b$ gives the claim.
+\end{proof}
+
+\begin{lemma}[Generalized-flow decomposition, Gairing et al., Lemma 2.1]\label{lem:decomp}
+The difference between two assignments, viewed as feasible generalized flows on the same eligible graph, can be expressed as residual cycle flows and residual path flows with machine endpoints. No terminal endpoint of a path is an initial endpoint of another. Flow on a path is conserved at interior nodes after applying each arc's gain.
+\end{lemma}
+\begin{proof}
+Orient each nonzero difference forward where the assigned fraction increased and backward where it decreased, converting the reversed amount to machine-load units. Both directions are valid residual arcs. At every job both assignments distribute its entire unit of supply, so the difference conserves flow there. On a directed cycle choose a machine as base and subtract the largest flow around the cycle that the residual amounts permit, multiplying by the edge gains as it advances. This preserves all job balances and exhausts at least one arc. Repeat until the support is acyclic. In the remaining graph a source of positive outgoing flow and a sink of positive incoming flow must both be machines, by job conservation. Join a source to a sink along a directed path and subtract the largest permitted gain-adjusted path flow. Again an arc disappears. Iterating exhausts the support. Since arcs are only removed, a terminal machine with no outgoing arc can never later become a source, and an earlier source can never later become a terminal machine. Summing the extracted components recovers the difference. Cycles may have net gain at their base, which is why an ordinary unit-flow decomposition would be insufficient.
+\end{proof}
+\begin{lemma}[Rounded-load bound]\label{lem:weight}
+Consider a closed reachable set of machines with an overloaded root $o$. Suppose all have rounded load at least $s$ and the root has at least $s+t$. If cycles and paths from $o$ have gain at least one, the peak rounded load of any reassignment of these jobs is at least $s+t/m$.
+\end{lemma}
+\begin{proof}
+Restrict to machines reachable from the root. Give machine $j$ weight $y_j=b^{-d(o,j)}$, using minimum residual log cost. Then $y_o=1$ and $0<y_j\le1$. Moving a job from $j$ to $k$ gives $d(o,k)\le d(o,j)+\log_b(\gamma_{ik}/\gamma_{ij})$, hence $y_k\gamma_{ik}\ge y_j\gamma_{ij}$. Any alternative assignment of the original jobs therefore has at least the original weighted rounded load, which is at least $s\sum_jy_j+t$. A peak $C$ can provide at most $C\sum_j y_j$. Since $\sum_jy_j\le m$, the stated inequality follows.
+\end{proof}
+\begin{theorem}[Threshold certificate, Gairing et al., Theorem 3.3]\label{th:certificate}
+If a tested row is empty, or the outer routine stops while $M^+\ne\varnothing$ because no overloaded source reaches a sink or because an overloaded potential reaches $\log_b m$, then $\mathrm{OPT}(Q)\ge w+1$.
+\end{theorem}
+\begin{proof}
+It suffices to consider candidate assignments using only edges with $p_{ij}\le w$, since any other edge already violates the threshold. An empty row is immediate.
+
+\emph{No reachable sink.} Take the machines reachable from an overloaded root $o$. This set contains every threshold-eligible destination of its currently assigned packets. Their true loads are at least $w+1$, and the root carries at least $2w+1$. Apply Lemmas~\ref{lem:gain} and~\ref{lem:weight} with $s=(w+1)/b$ and $t=w/b$. Rounded loads lower-bound true loads. The resulting bound is $(w+1+w/m)/b=w+1/b>w$.
+
+\emph{Potential ceiling.} If there are no sinks the preceding case applies. Otherwise sink potentials are zero: they start at zero, stay zero while they are sinks, and the set of sinks only shrinks. By Lemma~\ref{lem:pot}, every path from the high-potential source $o$ to a sink has cost at least $\pi(o)\ge\log_bm$, hence gain at least $m$. We use the generalized-flow decomposition in the proof of Theorem 3.3 of~\cite{gairing}: under a hypothetical assignment of peak at most $w$, relieving $o$ transports at least $(\delta_o-w)/b$ rounded units from $o$ on paths to sinks. This is a bound on transported flow in that decomposition. It uses the decomposition of the difference of assignments into residual paths and cycles, with distinct sets of source and terminal endpoints and nondecreasing cycle gain. It is not obtained by subtracting independently rounded machine loads. The sinks must consequently receive at least $m(w+1)/b$ in aggregate. There are at most $m-1$ sinks, so some sink receives more than $w$, since $m/[b(m-1)]>1$ for $m>1$. This contradicts the proposed peak. With one machine the sum of its forced airtimes decides the claim directly. In each case integral airtimes strengthen $\mathrm{OPT}>w$ to $\mathrm{OPT}\ge w+1$.
+\end{proof}
+
+\begin{theorem}[Two-approximation for a fixed packet set]\label{th:factor}
+The uncapped assignment search returns a threshold $w^*$ and an assignment with $C_{\rm load}\le2w^*\le2\,\mathrm{OPT}(Q)$. A horizon-capped search has the same guarantee whenever it returns a witness.
+\end{theorem}
+\begin{proof}
+Search integer thresholds from $L_0$ to $W$. The lower endpoint bounds the optimum, and at $W$ the fastest-machine assignment succeeds. On a failed probe, Theorem~\ref{th:certificate} permits raising the lower endpoint to $w+1$. On success, save that assignment and search smaller values. At termination the retained successful value is either $L_0$ or one greater than a certified failure. Thus $w^*\le\mathrm{OPT}(Q)$. Since success means the overloaded set is empty, $C_{\rm load}\le2w^*$. With upper endpoint $\min(W,H)$, the same reasoning applies if a success was retained. Failure throughout the capped interval is handled explicitly by the scheduling algorithm.
+\end{proof}
+Success at $w$ does not imply $\mathrm{OPT}\le w$. Two unit packets on one machine at $w=1$ already meet the test's return condition with load 2. This asymmetry is why the proof uses failure to establish a lower bound and success to construct an assignment.
+\section{Subproblems 2 and 3: energy and deadline placement}
+\subsection{Energy refinement within the load budget}
+Once the assignment stage has found $w^*$ and a peak that fits $H$, it hands the energy stage a budget $B=\min(2w^*,H)$. Using the eligible pairs $A_i(w^*)$ from \eqref{eq:lpjob}, the energy objective on this fixed packet set is
+\begin{equation}
+\begin{aligned}
+ \min_x\quad&\sum_{i\in Q}\sum_{j\in A_i(w^*)}E_{ij}x_{ij}\\
+ \text{subject to}\quad&
+ \sum_{j\in A_i(w^*)}x_{ij}=1 && (i\in Q),\\
+ &\sum_{i:\,j\in A_i(w^*)}p_{ij}x_{ij}\le B && (j\in M),\\
+ &x_{ij}\in\{0,1\} && (i\in Q,\ j\in A_i(w^*)).
+\end{aligned}\label{eq:minenergy}
+\end{equation}
+Changing $i$ from $j$ to $k$ saves $E_{ij}-E_{ik}$ and consumes $p_{ik}$ units of capacity at the destination. The scheduler ranks moves by energy saving, also allowing equal-energy moves between machines with the same spreading factor when they improve load balance. It checks the source assignment and destination capacity again before applying a move, since an earlier move may have filled the space. Equation~\eqref{eq:minenergy} defines the objective against which these local decisions are made.
+
+\begin{theorem}[Energy and load after refinement]\label{th:energy}
+At the end of this pass, total modeled energy on $Q$ is at most its initial value, and every machine load is at most $B\le2\,\mathrm{OPT}(Q)$.
+\end{theorem}
+\begin{proof}
+Moving $i$ from $j$ to $k$ changes the energy sum by $E_{ik}-E_{ij}\le0$. The source load falls by $p_{ij}$ and the destination test requires $\delta_k+p_{ik}\le B$. Other loads are unchanged. Induction on accepted moves proves both assertions. The last inequality follows from Theorem~\ref{th:factor}. Greedy moves need not minimize energy over all feasible assignments.
+\end{proof}
+
+\subsection{Per-machine EDF, receiver reservation and repair}
+On each machine, the earliest deadline among released packets is considered first. If none has been released, the next release is considered. A heap coordinates the next dispatch across machines. For packet $i$ on $j$, the first possible start is $s=\max(r_i,\mathrm{cursor}_j)$; the last allowed finish is $d=\min(D_i,H)$. For this packet, an available integer start belongs to
+\begin{equation}
+ \mathcal T_{ij}=\{v\in\mathbb Z:\ v\ge s,\ v+p_{ij}\le d,\
+       \max_{v\le t<v+p_{ij}}\Omega(t)<K\}.
+ \label{eq:start}
+\end{equation}
+Taking $\min\mathcal T_{ij}$ gives the earliest interval with a free receiver throughout, for the current reservations. An empty set forces the planner to try a different assignment or remove a packet. A lazy segment tree stores the number of simultaneous transmissions on the integer time grid. A query over $[s,s+p_{ij}-1]$ finds the last slot whose occupancy has reached $K$.
+
+\begin{lemma}[Safe advancement and insertion]\label{lem:slot}
+If $b'$ is a full receiver slot in the proposed interval, every start from $s$ through $b'$ fails for this duration. Inserting a candidate after a successful interval check preserves the release, deadline, machine and receiver constraints.
+\end{lemma}
+\begin{proof}
+For every $s'\in[s,b']$, $s'\le b'<s+p_{ij}\le s'+p_{ij}$. Thus $b'$ lies in every such transmission. Advancing to $b'+1$ skips only blocked starts. For a successful insertion the start is no earlier than release or the machine cursor, and the finish fits $d$. Before insertion the occupancy is at most $K-1$ throughout the interval; increasing it by one preserves~\eqref{eq:occupancy}. The cursor moves to the new finish. Induct from the empty timetable.
+\end{proof}
+A receiver wait may expose a newly released job with an earlier deadline, so the scheduler reconsiders the machine at its next event. If a packet cannot meet its deadline on the assigned machine, repair chooses the earliest feasible finish on another machine subject to $p_{ik}\le w^*$ and $\delta_k+p_{ik}\le B$. When no repair succeeds, the planner identifies the offender and packets blocking its machine or receiver window, drops the lowest-priority member of that pool, and retries placement. Ties prefer dropping the later deadline, then the lower packet ID.
+
+\begin{corollary}[Scope of the guarantee after drops]\label{cor:drop}
+Let $Q$ be the input of the last successful Phase~1 assignment. The resulting scheduled subset $S\subseteq Q$ satisfies $C_{\rm load}(S)\le2w^*\le2\,\mathrm{OPT}(Q)$.
+\end{corollary}
+\begin{proof}
+Theorem~\ref{th:energy} gives the bound before placement, or Theorem~\ref{th:factor} gives it when energy refinement is disabled. A repair has the same destination-load check; a deletion only removes airtime. Induct on repairs and deletions. Since $\mathrm{OPT}(S)$ can be smaller than $\mathrm{OPT}(Q)$, this reasoning cannot replace $Q$ by $S$ on the right. Nor does it bound the number of dropped packets.
+\end{proof}
+
+\section{Integrated scheduler and complete pseudocode}
+\subsection{Constructive admission and cyclic carryover}
+Set $t_0=0$, $t_{k+1}=t_k+\tau_k$ and $\sum_k\tau_k=H$. Frame $k$ occupies $[t_k,t_{k+1})$. For a new or deferred packet tested in this frame, use local time
+\begin{equation}
+ r_i^{(k)}=\max(0,r_i-t_k),\qquad
+ d_i^{(k)}=\min(D_i,t_{k+1})-t_k .
+ \label{eq:local}
+\end{equation}
+Clipping the deadline prevents a transmission from extending into the next frame. Subtracting the same $t_k$ from both endpoints lets the local planner check a deferred packet against its original absolute deadline.
+
+The full packing routine is relatively costly, so each candidate set first goes through a constructive check. It tries packets in local deadline order, breaking ties by descending priority and then ID. Let $L=L_0$ for this trial set. For each packet take the earliest free receiver lane, consider each eligible machine with $p_{ij}\le L$ and $\delta_j+p_{ij}\le2L$, and compute
+\[
+ s=\max(r_i^{(k)},\mathrm{machineFree}_j,\mathrm{laneFree}),\qquad f=s+p_{ij}.
+\]
+Keep choices with $f\le d_i^{(k)}$. When energy refinement is enabled, prefer lowest modeled energy; subsequent ties use earliest finish, lowest current load and machine ID. If no choice works, try full packing. Failure of this greedy construction alone cannot certify infeasibility.
+
+For a complete nonempty trial $C$ the quick check records a deadline ratio
+\begin{equation}
+ \rho(C)=\max_{i\in C}\frac{f_i^{(k)}}{d_i^{(k)}}\le1,
+ \label{eq:witnessratio}
+\end{equation}
+where $f_i^{(k)}$ is the constructed local finish. Positive airtimes guarantee positive denominators for a successful trial. Define the ratio as zero for the empty trial and $+\infty$ when the quick construction fails. A finite ratio summarizes an existing timetable.
+
+Why construct the timetable at all? Consider three packets released at zero, a common deadline of 10~ms, three machines and three receivers. Each packet needs 4~ms and is eligible only on machine 1. The individual, average-work and receiver-work bounds are all 4~ms. Even twice their maximum is only 8~ms. Yet machine 1 needs 12~ms by time 10. The forced-machine bound in Theorem~\ref{th:lower} detects the conflict. More generally, multiplying a lower bound by two cannot certify that an assignment or a deadline-feasible timetable exists.
+
+\begin{theorem}[Constructive admission and frame composition]\label{th:cyclic}
+For every committed frame timetable on accepted set $S_k$, each packet meets its original window, receiver occupancy is at most $K$, and peak machine load is at most $\min(\tau_k,2\,\mathrm{OPT}(S_k))$. Combining the timetables preserves feasibility throughout the horizon.
+\end{theorem}
+\begin{proof}
+For the quick check each new packet starts after both its machine and its receiver lane become free. No lane hosts two packets at once, and every deadline is checked. The load check inductively gives $\delta_j\le2L_0\le2\,\mathrm{OPT}(S_k)$. For the full routine, a trial can replace the committed schedule only if it schedules \emph{all} of the trial set with no drops. In that case $Q=S_k$ in Corollary~\ref{cor:drop}. A failed trial leaves the old timetable intact. Non-overlap on each machine also gives $\delta_j\le\tau_k$. All local intervals lie inside disjoint half-open frames; adding $t_k$ to each timestamp preserves the original release and deadline. Thus at every global instant only one frame contributes to occupancy. The argument holds for unequal frame lengths as well. It supplies a per-frame bound and does not compare the combined schedule with a globally optimal admission policy.
+\end{proof}
+A rejected new candidate may enter the next frame only if carryover is enabled, $t_{k+1}<H$, its hop count remains within the configured limit, and $t_{k+1}+\min_jp_{ij}\le D_i$. Its original deadline and, in the default setting, its priority are preserved. The test ensures that another attempt is meaningful; a later slot can still be occupied.
+
+\subsection{Algorithm 1. Balanced assignment at a trial threshold}
+\begin{samepage}\begin{algorithmicblock}
+THRESHOLD(Q, w):
+  Remove edges whose durations exceed w; fail if a packet has no edge.
+  Assign each packet to a fastest remaining machine. Initialize potentials.
+  While there is a machine with load above 2w:
+    If an overloaded potential reaches log_base_b(m), return FAIL.
+    Find shortest reduced-cost distances to machines with load at most w.
+    If no overloaded source reaches a sink, return FAIL.
+    Update potentials; form the tight graph on minimum source-sink paths.
+    While an overloaded source reaches a sink in this graph:
+      Build BFS levels for the current shortest source-sink hop distance.
+      While a path at that depth is live:
+        Pick a minimum-height helpful machine.
+        Push its whole packets along a helpful path; update loads and arcs.
+        Delete spent level edges and any path suffix that lost its sink.
+  Return assignment with peak load at most 2w.
+\end{algorithmicblock}
+\end{samepage}
+
+
+\subsection{Algorithm 2. From a threshold to a timetable}
+The search keeps the last successful assignment, since a later probe at a smaller threshold can fail.
+\begin{samepage}\begin{algorithmicblock}
+ASSIGN(Q, H):
+  lo = L0(Q); hi = min(W(Q), H); best = NONE
+  While lo <= hi:
+    w = floor((lo + hi) / 2)
+    assignment = THRESHOLD(Q, w)
+    If assignment succeeds: best = (assignment, w); hi = w - 1
+    Otherwise: lo = w + 1
+  Return best
+\end{algorithmicblock}
+\end{samepage}
+
+\begin{samepage}\begin{algorithmicblock}
+Input: packets, eligible airtimes, energy estimates, frames, receiver limit
+Output: transmission intervals and IDs of packets left unscheduled
+
+FULL_PACK(S, window):
+  Remove packets that cannot fit individually between release and deadline
+  inside the window. Record their IDs as drops.
+  While S is nonempty:
+    Call ASSIGN(S, window length) for an assignment and its load target w.
+    If no assignment is found or peak load exceeds the window length:
+      Drop a lowest-priority packet from S and restart the assignment.
+    If energy refinement is enabled, apply moves within the load cap.
+    While S is nonempty:
+      Build the EDF timetable; try another machine for a deadline conflict.
+      If all remaining packets fit, return the timetable and recorded drops.
+      Drop a lowest-priority offender or blocker and retry the timetable.
+  Return an empty timetable and the recorded drops.
+\end{algorithmicblock}
+\end{samepage}
+
+\subsection{Algorithm 3. Frame admission and carryover}
+\begin{samepage}\begin{algorithmicblock}
+If single-block mode: return FULL_PACK(all packets, whole horizon).
+For each frame in cyclic mode:
+  Collect new arrivals and eligible carryovers; clip windows to the frame.
+  Sort by local deadline, then higher priority, then packet ID.
+  Start with an empty accepted set and an empty timetable.
+  For each candidate packet:
+    Trial = accepted set plus the candidate.
+    Try the quick timetable for Trial; if it fails, call FULL_PACK(Trial).
+    If every packet in Trial fits, keep the new timetable and accept it.
+    Otherwise keep the old timetable. Defer only if carryover is enabled,
+    a next frame exists, the earliest finish there meets the original
+    deadline, and the hop limit permits it. Otherwise record a drop.
+  Append the accepted timetable to the output using absolute times.
+Return all accepted intervals and the final drops.
+\end{algorithmicblock}
+\end{samepage}
+\subsection{Computational cost}\label{sec:cost}
+The published assignment bound is $O(m^2A\log(2+m)\log(2+nU))$, where $n=|Q|$, $A$ is the number of finite packet--machine pairs and $U=\max_{p_{ij}<\infty}p_{ij}$. To see the factors, a blocking pass eliminates all tight routes at the current minimum source-to-sink cost. No new source is created. At the next iteration any surviving reachable source formerly at that minimum has integer distance at least one greater, or can no longer reach a sink. Machine potentials are nondecreasing. Before the potential ceiling there are $O(\log_b m)=O(m\log(2+m))$ such levels. Combining the incremental blocking bound and the paper's shortest-path implementation gives $O(m^2A\log(2+m))$ per threshold. Binary search contributes at most $O(\log(2+W))$ probes, and $W\le nU$.
+
+For the Python implementation, the lists of potential sources are scanned and live successors may be sorted. Put $V'=n+m+A$. A conservative arithmetic-operation bound for one blocking call is $O(m(V')^2\log(2+V'))$: at most $m$ breadth-first phases, at most $A$ edge-consuming pushes per phase, and at most $O(V'\log(2+V'))$ work per push, including the scan over active successors and path-edge updates. Matrix construction also inspects $nm$ entries. The published time bound describes its particular data structures.
+
+On a time grid of $H$ slots, one range query or update takes $O(\log(2+H))$. A packet may require several start-time probes or a search across several machines. Thus this query cost alone does not bound a complete EDF pass. More explicitly, let $D$ count heap dispatches. There are at most $n$ jobs to scan, $m(H+1)$ candidate starts to check and $n$ existing reservations to inspect per dispatch. An upper bound is
+\[
+ O\!\left(H+nm+D\left[(n+m(H+1))\log(2+H)+\log(2+m)\right]\right).
+\]
+Between finalized jobs a receiver wait or a stale event advances the relevant machine's event time on the integer grid, giving the conservative bound $D\le n+(n+1)m(H+1)$. The horizon dependence is in units of grid slots. For a trial with $q$ packets the quick check sorts once and scans at most $m$ machines and $\min(m,K)$ receiver lanes per packet, yielding $O(q\log(2+q)+qm)$. A frame with $q$ successive additions may rebuild trial timetables on all prefixes; full-packing fallbacks and retries after drops add further work. The cost of one successful quick check therefore understates the worst-case cost of a complete frame.
+\section{Baseline scheduling policies}
+Each policy below uses the same release windows, machine eligibility, airtimes and receiver capacity. At each admission it checks the complete candidate interval. The policies differ in the order in which they examine packets and in the machine they try first.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}llX@{}}\toprule
+Policy & Packet order & Placement decision\\\midrule
+First-Fit & Release, then deadline & First feasible machine in a fixed scan.\\
+Next-Fit & Release, then deadline & First feasible machine starting at the previous successful index, wrapping once.\\
+EDF & Deadline, then release & Machine giving the earliest feasible finish.\\
+SF-Greedy & Deadline, then release & Prefer the lowest eligible spreading factor with a feasible slot.\\
+Priority-tied EDF & Deadline, release, priority & Among equal deadlines and releases, consider higher priority first. Use EDF's machine choice.\\
+\bottomrule\end{tabularx}
+\end{center}
+The baselines may plan over the full horizon. The cyclic policy adds the requirement that each packet finish inside the frame that admits it. Consequently every feasible cyclic timetable is a feasible full-horizon timetable on the same inputs. A full-horizon timetable can cross a frame boundary, so the reverse containment need not hold. This compares the underlying feasible sets; it does not order the outputs of two greedy algorithms.
+
+\begin{lemma}[What deadline ties can change]\label{lem:ties}
+On one machine consider $n$ packets, all released at zero, with a common positive integer duration $p$ and a common deadline $D$. Let $q=\min(n,\lfloor D/p\rfloor)$ and let $c$ packets be critical. Among work-conserving orders, the total admitted is $q$, while the number of critical packets admitted ranges from $\max(0,q-(n-c))$ to $\min(c,q)$.
+\end{lemma}
+\begin{proof}
+There are exactly $q$ available places before the deadline, or before all jobs are exhausted. Filling them with noncritical packets first reaches the lower bound; filling them with critical packets first reaches the upper bound. Exchanging neighboring packets of opposite classes at the admission boundary realizes intermediate counts. All completion times remain $p,2p,\ldots,qp$. Thus changing an EDF tie rule can alter critical admission even when total admission and makespan remain fixed.
+\end{proof}
+This result applies to the symmetric instance in its statement. With unequal durations or different machine choices, an order change can also alter total admissions. No universal ranking of these policies follows from the load theorem.
+
+\section{Theoretical analysis of frame capacity and delivery}\label{sec:framecapacity}
+\subsection{Necessary conditions imposed by deadlines}
+The assignment inequalities in Theorem~\ref{th:lower} aggregate work over an entire horizon. A deadline constrains the amount of work that can be served in a \emph{particular interval}. Let $I=[u,v)$ and let $\ell(I)$ be the total length of its intersection with the allowed first-attempt transmission windows. If transmissions are permitted throughout $I$, then $\ell(I)=v-u$. Define $Q_I=\{i\in Q:r_i\ge u,\ D_i\le v\}$.
+\begin{theorem}[Interval demand bounds]\label{th:demand}
+If every packet of $Q$ can be scheduled, then for every $I$ and every nonempty subset $B$ of machines,
+\[
+ \sum_{i\in Q_I}a_i\le K\ell(I), \qquad
+ \sum_{\substack{i\in Q_I\\ A_i\subseteq B}}a_i
+       \le \min(K,|B|)\ell(I).
+\]
+\end{theorem}
+\begin{proof}
+Each packet counted must occupy a receiver throughout its transmission inside $I$, for at least $a_i$ time units. Integrating $\Omega(t)\le K$ over permitted time gives the first inequality. For the second, every counted job must use a machine in $B$. At any instant at most $|B|$ of those machines and at most $K$ receivers are available. Integrate the smaller bound over the same windows.
+\end{proof}
+A violated inequality is an infeasibility certificate. Even satisfying both inequalities leaves a nonpreemptive placement question. For example, if allowed time consists of two disjoint intervals of length $d$ separated by a gap, one packet of duration $2d$ with a window spanning both has sufficient aggregate capacity on one machine. It cannot occupy a contiguous permitted interval. This is the reason the admission test returns the actual timetable.
+
+\subsection{An exact result when all packets have equal airtime}
+The interval bounds become easier to interpret in a case that admits an exact solution. Consider $m$ packets released together at $r$. Each has duration $p>0$ and is eligible only on its own machine. All have the same deadline $D\le H$. Assume transmissions are permitted throughout $[r,D)$. The assignment is already fixed, so $\mathrm{OPT}(Q)=p$. What is the earliest time at which all $m$ packets can finish?
+
+\begin{corollary}[Calendar span with shared receivers]\label{cor:waves}
+Given uninterrupted availability from $r$, the minimum final finish before imposing the deadline is $r+p\lceil m/K\rceil$. All packets meet the common deadline if and only if $D-r\ge p\lceil m/K\rceil$.
+\end{corollary}
+\begin{proof}
+In a time interval of length $T$ a single receiver can complete at most $\lfloor T/p\rfloor$ whole transmissions. Assign each interval to a free receiver when it starts, reusing receivers whose packets have finished. Since simultaneous occupancy is at most $K$, this assigns every interval to one of $K$ receivers. Completing all packets therefore requires $m\le K\lfloor T/p\rfloor$, or $T\ge p\lceil m/K\rceil$. Conversely, start up to $K$ packets at $r$, the next group at $r+p$, and so on. The machines are distinct, so only the receiver count restricts a group. The last group finishes at the stated time.
+\end{proof}
+With $m>K$, the peak assigned load is still one packet duration, while the calendar needs at least two transmission intervals. This gives a case where assignment is optimal and receiver availability alone decides admission.
+
+\subsection{Reservation for acknowledgments and retries}
+Let a frame of duration $F$ contain a beacon of duration $B_0$, an acknowledgment of duration $A$ and a retry window of duration $R$. Their order in the project is beacon, first attempts, acknowledgment, retries. The first-attempt segment has length
+\[
+                L=F-B_0-A-R,\qquad L\ge0.
+\]
+In the project's slotted model, $F=100$ seconds and $B_0=2$ seconds. With $N$ devices the ACK bitmap contains $\lceil N/8\rceil$ bytes. When enabled, its reserved duration is $\lceil 2\lceil N/8\rceil/13\rceil$ seconds. This is a timing assumption of the frame model. A periodic stream has period $T_i$ and uses at least $a_i$ seconds of receiver time per first attempt. If periods and frames share a complete cycle of length $H_c$ and every release in that cycle is due by its end, Theorem~\ref{th:demand} yields
+\[
+ \sum_i (H_c/T_i)a_i\le K(H_c/F)L
+ \quad\Longrightarrow\quad
+ \sum_i a_i/T_i\le KL/F .
+\]
+Here the index denotes streams. This is a long-run necessary condition. Short deadline windows, restricted spreading factors and frame boundaries still need their own checks.
+
+\subsection{Packet accounting and the scope of a delivery claim}
+At an observation boundary let $N_{\rm rel}$ count releases, $N_{\rm slot}$ packets assigned a first attempt, $N_{\rm exp}$ packets whose deadlines expired unplaced, and $N_{\rm pend}$ unplaced packets with time remaining. Let $N_1$ count successful first attempts and $N_r$ successful retries of distinct failed first attempts. Each eligible failure may retry at most once on its original machine, subject to deadline, receiver, backoff and airtime-budget checks. Interference in this model can destroy overlapping first attempts across all machines. The acknowledgment is reliable and the retry segment is free of injected interference.
+\begin{corollary}[Admission and delivery accounting]
+With these definitions,
+\[
+ N_{\rm rel}=N_{\rm slot}+N_{\rm exp}+N_{\rm pend},\qquad
+ N_{\rm del}=N_1+N_r\le N_{\rm slot}.
+\]
+\end{corollary}
+\begin{proof}
+A released packet belongs to exactly one of the three first-attempt categories at the observation boundary. A packet received on the first attempt never enters the failed-attempt retry pool. Hence the two successful-delivery sets are disjoint, and each is contained in the scheduled set.
+\end{proof}
+For a fixed first-attempt timetable and fixed loss outcomes, each successful retry adds exactly one delivery. Changing $R$ also changes $L$, so the first-attempt timetable can change. A sufficiently large reservation can even leave $L=0$. Therefore more reserved retry time need not improve delivery across two separately scheduled frames. A similar qualification applies to energy. For two alternatives with positive delivery counts $N$ and $N+\Delta N$, energies $E$ and $E+\Delta E$, and $\Delta N>0$, direct cross-multiplication gives
+\[
+ \frac{E+\Delta E}{N+\Delta N}<\frac EN
+ \quad\Longleftrightarrow\quad
+ \frac{\Delta E}{\Delta N}<\frac EN .
+\]
+An additional delivery lowers average energy per delivery precisely when its average incremental energy cost is below the previous average. The assignment bound alone specifies neither term.
+
+\clearpage
+\section{Experiments and results}\label{sec:experiments}
+The load theorem assumes a fixed packet set. In these experiments each policy chooses which packets to admit. We measure admission, load, energy and planning time on two workloads, then examine delivery under interference.
+
+\subsection{Setup and comparison method}
+Each device sends ten periodic uplinks with a fixed payload and a randomly chosen release phase on a frame boundary. Several devices can therefore release together. A device receives priority 10 with probability $0.2$ and priority 1 otherwise. Both workloads use three channels, SF7--SF12, the airtime model in \eqref{eq:airtime}, and the 1\% period budget in \eqref{eq:mask}.
+
+\begin{center}\small
+\begin{tabular}{@{}lrr@{}}\toprule
+Setting & Grouped alarms & Large-payload bursts\\\midrule
+Period / observation horizon & 20 s / 200 s & 40 s / 400 s\\
+Cyclic frame / relative deadline & 200 ms / 150 ms & 500 ms / 350 ms\\
+Shared receiver paths & 3 & 2\\
+Application payload choices (bytes) & 10, 20, 30, 50 & 30, 50, 80, 100\\
+\bottomrule\end{tabular}
 \end{center}
 
-\begin{figure}[!ht]
-\centering
-\includegraphics[width=0.95\columnwidth]{output/comprehensive_evaluation_dashboard.png}
-\caption{Comprehensive evaluation dashboard comparing Ours against the four deadline-constrained baselines across traffic loads (20 to 120 devices, $n=108$ to $567$ packets): (a) packets scheduled on time, (b) modeled radio energy, (c) scheduling runtime, (d) timeline span, (e) constructive admissions and full packing attempts, and (f) peak machine load.}
-\label{fig:dashboard}
-\end{figure}
+We used population seeds 17, 42 and 73. Within each seed, all policies received the same releases, deadlines, priorities, airtimes and energy costs. The EDF variants and other baselines could plan over the full horizon. The cyclic scheduler used the frames in the table. Every completed timetable was checked against the packet windows, eligible machines and receiver limit. We report the median of each per-run measure across the three seeds. Critical admission is $100|S\cap G|/|G|$, where $G$ is the set of offered priority-10 packets.
 
-The cyclic scheduler placed all 224 periodic packets. With the tight-deadline workload at the same device count, both the cyclic scheduler and EDF scheduled 136 of 224 packets with modeled energy of 3298.8 mJ. These are software simulations.
+\subsection{Do deadline ties explain critical admission?}
+We increased the alarm population from 100 to 5,000 devices. Ordinary EDF breaks equal deadlines and releases by packet ID. Priority-tied EDF changes only that tie rule, serving the highest priority first and keeping the same earliest-finish machine selection. This tests the tie effect in Lemma~\ref{lem:ties}.
 
-\subsection{Ten-thousand-packet stress comparison}
-We compared 1000 devices transmitting ten times each using the same releases, deadlines, airtime matrices and energy model for every scheduler. Three seeds (17, 42 and 73) independently generated device attributes. About one fifth of devices had priority 10 and the rest priority 1. Five scenarios varied synchronization, deadlines, channel count, concurrent receivers, payload size and minimum eligible SF. The cyclic scheduler observed frame boundaries while the baselines could plan over the full horizon. Runtime below is process CPU time for constructing a full schedule on the benchmark host.
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=.93\linewidth,height=4.45cm,scale only axis=false,
+  xlabel={Offered packets (thousands)},ylabel={Critical packets admitted (\%)},
+  xmode=log,log basis x=10,xtick={1,5,10,20,50},xticklabels={1,5,10,20,50},
+  xmin=.83,xmax=60,ymin=0,ymax=106,ytick={0,25,50,75,100},
+  tick label style={font=\small},label style={font=\small},
+  ymajorgrids,grid style={black!16},axis lines=left,
+  legend style={at={(.03,.06)},anchor=south west,draw=none,fill=white,
+                font=\footnotesize,cells={anchor=west}},legend columns=3]
+\addplot+[black!80,thick,mark=square*] coordinates {(1,96.7742) (5,79.7872) (10,47.6190) (20,26.1421) (50,10.6936)};
+\addlegendentry{EDF}
+\addplot+[blue!60!black,dashed,thick,mark=triangle*,mark size=1.9pt] coordinates {(1,100.0000) (5,99.0741) (10,94.7619) (20,80.5687) (50,47.0930)};
+\addlegendentry{Priority-tied EDF}
+\addplot+[red!60!black,thick,mark=o,mark options={fill=none},mark size=3.4pt] coordinates {(1,100.0000) (5,99.0741) (10,96.0199) (20,81.0427) (50,46.8023)};
+\addlegendentry{Cyclic}
+\end{axis}
+\end{tikzpicture}
+\captionof{figure}{Critical admission for grouped alarms. Each point is the median of three device populations. The horizontal axis uses a logarithmic scale.}\label{fig:alarm}
+\end{center}
 
-\begin{table}[ht]
-\centering
-\caption{Grouped alarms, 10000 offered packets. Each column gives the median across the three traffic seeds.}
-\begin{tabular}{lrrr}
-\toprule
-Scheduler & On time & Critical on time & CPU seconds \\
-\midrule
-Cyclic & 4800 & 96.02\% & 6.71 \\
-EDF & 4850 & 47.62\% & 1.10 \\
-\bottomrule
-\end{tabular}
-\end{table}
+At 50,000 offered packets, ordinary EDF admitted 10.69\% of critical packets, priority-tied EDF 47.09\%, and cyclic scheduling 46.80\%. Their median total admissions were 5,300, 5,270 and 5,040, respectively. Changing the EDF tie rule accounts for most of the observed gap in critical admission between cyclic scheduling and ordinary EDF.
 
-For weak links EDF admitted a median of 9825 packets against 8836 for cyclic packing. At synchronized period-length deadlines first-fit admitted all 10000 on every seed; the cyclic planner reached the common 45 CPU-second budget each time.
+\clearpage
+\subsection{What changes when packets are longer?}
+In the second workload 5,000 devices offered 50,000 packets to two receivers. Table~\ref{tab:bursts} gives the outcome over the full 400~s horizon. Here $C_{\rm load}$ is cumulative airtime on the busiest machine, $E$ is the sum of modeled device-cycle energy for the admitted packets, and $E/|S|$ is computed separately for each run. CPU time covers the scheduler call on the benchmark host. Workload generation and the subsequent timetable check are outside this timing.
 
-A separate controlled experiment released one flexible packet and a second, optionally single-channel packet every 100 ms. When every second device had a channel restriction, the median number admitted was 7610 with 100 ms frames, 9400 with 200 ms frames and 5640 with 500 ms frames. EDF admitted 7610. These measurements show a priority-service advantage in grouped alarms and sensitivity to frame size and baseline policy. The measured quality is on-time admission in simulation; the theoretical approximation concerns machine load.
+\begin{center}
+\captionof{table}{Large-payload bursts at 50,000 offered packets. Counts, costs and CPU times are medians over the same three populations.}\label{tab:bursts}
+\smallskip\small
+\begin{tabular}{@{}lrrrrrr@{}}\toprule
+Policy & Admitted & Critical (\%) & $C_{\rm load}$ (s) & $E$ (J) & mJ/admitted & CPU (s)\\\midrule
+Cyclic & 3,890 & 37.36 & 181.10 & 128.52 & 33.04 & 42.51\\
+EDF & 3,830 & 7.57 & 247.79 & 127.22 & 33.22 & 4.53\\
+First-Fit & 2,960 & 5.90 & 243.86 & 115.26 & 38.94 & 3.70\\
+Next-Fit & 2,900 & 5.70 & 91.13 & 114.16 & 39.37 & 3.48\\
+SF-Greedy & 3,710 & 7.37 & 247.44 & 125.62 & 33.81 & 4.41\\
+\bottomrule\end{tabular}
+\end{center}
 
-\subsection{Invariant Verification}
-All system invariants were verified on the final schedules:
-\begin{enumerate}
-    \item \textbf{Machine Non-Preemption:} Overlaps on the same channel and SF: 0.
-    \item \textbf{Release and Deadline Compliance:} $r_i \le s_i$ and $f_i \le D_i$ for all scheduled transmissions.
-    \item \textbf{Demodulation Capacity:} The peak concurrent demodulation was exactly $8/8$:
-    \begin{equation}
-    \max_{t \in [0, H]} \Omega(t) = 8 \le N_{\text{demod}}^{\max}
-    \end{equation}
-\end{enumerate}
+Compared with EDF, the cyclic policy admitted 60 more packets and reduced the busiest-machine load from 247.79 to 181.10~s. This came at a planning cost of about nine times as much CPU time. Next-Fit had the smallest peak load and total energy, but it also served the fewest packets and used the most energy per admission. Judging energy from the total alone would reverse that part of the comparison. The median last finish $C_{\rm time}$ was between 399.79 and 399.84~s across policies. The last periodic releases occur near the end of the horizon, so similar finish times can coexist with substantial differences in the number served and in the airtime charged to the busiest machine.
 
-\subsection{Drop Behaviour}
-In period mode, all 224 packets are scheduled with zero drops and a timeline span of $90{,}150$~ms.
+\subsection{From a scheduled attempt to a delivered packet}
+We also tested the slotted frame model of Section~\ref{sec:framecapacity}. Each run used 100 periodic devices, eight receivers and 100 frames of 100~s each. Each frame reserved 2~s for the beacon, 91~s for first attempts, 2~s for the acknowledgment and 5~s for retries. Interference bursts affected all machines for a fraction $\alpha$ of the first-attempt slots. The retry window was free of injected interference. For each of five seeds (17, 31, 42, 59 and 73), the first-attempt timetable was held fixed as $\alpha$ changed.
 
-In slack mode, 80 packets are scheduled and 144 dropped. Deadlines of $1.5 \times \text{ToA}_{\text{SF7}}$ leave little room when all 50 devices release together, and most packets cannot use SF8 or above in that window. This is not proven to be a physical limit: longer packets have longer deadlines, so more than one can finish in sequence on a path, and we have no proof that no other algorithm schedules more. A simple deadline-ordered greedy reference also schedules 80 packets, but with a total priority of 460 against 639 for our scheduler.
+\begin{center}
+\captionof{table}{Delivery in the slotted frame experiment. Both percentages use all released packets as the denominator. Each column reports medians over the five seeds.}\label{tab:faults}
+\smallskip\small
+\begin{tabular}{@{}rrrr@{}}\toprule
+Interference $\alpha$ & Delivered on first attempt (\%) & Delivered after retries (\%) & Successful retries\\\midrule
+0.0 & 99.92 & 99.92 & 0\\
+0.1 & 86.76 & 93.53 & 150\\
+0.2 & 76.97 & 88.85 & 260\\
+0.4 & 54.30 & 74.56 & 499\\
+\bottomrule\end{tabular}
+\end{center}
 
-\subsection{Radio Energy Consumption Evaluation}
-\label{subsec:energy_evaluation}
-The energy optimization pass reduced modeled energy by 19.8\% on the monolithic periodic benchmark while preserving the Phase 1 load cap.
+With interference in 20\% of first-attempt slots, 76.97\% of released packets arrived on the first attempt and 88.85\% arrived when successful retries were included. At 40\% interference, retries recovered more packets in absolute numbers, yet final delivery fell to 74.56\%. The larger pool of failed first attempts left more packets unrecovered. The comparison measures delivery under the stated burst and retry assumptions. The admission rates in Figure~\ref{fig:alarm} measure a different outcome.
 
-\section{Conclusion and Future Work}
-\label{sec:conclusion}
+\smallskip
+{\small\noindent\emph{Reproduction.} Use the \texttt{priority} and \texttt{scaling} suites of \path{benchmark_deadline_stress.py} and the frame sweep in \path{benchmark_professor_faults.py}. The per-seed records in the project's \path{output/} directory are \path{report_experiment_results.csv} and \path{report_interference_results.csv}.\par}
 
-In this report, we presented a combinatorial approximation framework for real-time packet scheduling in LoRaWAN networks. By formulating $\langle \text{SF}, \text{CH} \rangle$ pairs as unrelated parallel machines, we implemented Gairing et al.'s 2-approximation based on Truemper's logarithmic transformation and unsplittable blocking flows. We added a Segment Tree to enforce the demodulation limit, deadline-aware repair, and priority-based dropping, and we gave worst-case time bounds for the full framework.
+\clearpage
+\section{Conclusion and future work}
+For a fixed set of eligible packets, the assignment stage gives a factor-two bound on peak machine airtime. Each energy move preserves that bound. Deadline-aware repair and dropping preserve it relative to the last successful assignment set. In cyclic mode, requiring a complete timetable before committing a trial gives a stronger statement for the accepted set of each frame. The proof depends on two explicit checks: a packet occupies one eligible machine for its entire airtime, and one of the $K$ receiver paths can serve it throughout that interval.
 
-Against exhaustive search on 6,000 random small instances, the implementation respected the $2\times$ guarantee in every case. On our benchmark it reached $1.733\times$ the exact machine-load optimum.
+In the grouped-alarm experiment, changing the EDF tie rule accounted for much of the observed increase in critical admission. In the large-payload experiment the cyclic scheduler served more packets than ordinary EDF and used less airtime on its busiest machine, with a higher CPU cost.
 
-Future work will explore:
-\begin{enumerate}
-    \item Dynamic transmission power control (TPC) coupled with spreading factor selection to co-optimize energy consumption and makespan.
-    \item Runtime slack reclamation to accommodate sporadic non-periodic alarm messages.
-    \item Weakly-hard real-time guarantees ($(m, k)$-firm deadlines) to bound consecutive packet drops in congested environments.
-\end{enumerate}
-
-\bibliographystyle{IEEEtran}
-\bibliography{refr}
-
+The open scheduling question is how many packets can be admitted when these checks reject a trial. The interval-demand bounds identify some impossible cases but do not characterize feasible nonpreemptive schedules. One direction is to identify restricted traffic or eligibility patterns for which a sufficient admission criterion can also be proved. A second is to update a previously feasible timetable when a packet is added, preserving the load and receiver invariants while reducing the worst-case cost of rebuilding successive trials. For delivery guarantees, a model would additionally have to bound interference exposure and specify which failed packets can complete a retry before their deadlines.
+\begin{thebibliography}{9}
+\bibitem{gairing} M. Gairing, B. Monien and A. Woclaw. A faster combinatorial approximation algorithm for scheduling unrelated parallel machines. \emph{Theoretical Computer Science} 380(1--2), 87--99, 2007. \href{https://doi.org/10.1016/j.tcs.2007.02.056}{doi:10.1016/j.tcs.2007.02.056}.
+\bibitem{lst} J. K. Lenstra, D. B. Shmoys and \'E. Tardos. Approximation algorithms for scheduling unrelated parallel machines. \emph{Mathematical Programming} 46, 259--271, 1990. \href{https://doi.org/10.1007/BF01585745}{doi:10.1007/BF01585745}.
+\bibitem{casals} L. Casals, B. Mir, R. Vidal and C. Gomez. Modeling the energy performance of LoRaWAN. \emph{Sensors} 17(10), 2364, 2017. \href{https://doi.org/10.3390/s17102364}{doi:10.3390/s17102364}.
+\bibitem{semtech} Semtech. \emph{SX1276/77/78/79 Datasheet}, LoRa time-on-air calculation, section 4.1.1.7.
+\end{thebibliography}
 \end{document}

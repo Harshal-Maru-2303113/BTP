@@ -71,9 +71,9 @@
 | `hypercycle_duration_ms` | hypercycle_duration_s × 1000 | 100,000 |
 | Total packets (n) | Σ_{dev} (H / T_dev) | 224 (234 with duty cycle off) |
 
-## Harmonic Period Constraint
+## Periods eligible for generation
 
-All periods in `periods_s` must divide `hypercycle_duration_s` (in ms):
+The generator retains periods in `periods_s` that divide `hypercycle_duration_s` (in ms):
 ```
 H_ms % (period × 1000) == 0
 ```

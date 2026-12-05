@@ -88,7 +88,12 @@ def interference_bursts(start: int, length: int, occupied: int, rng: random.Rand
 
 
 def schedule_retries(failed: list[dict[str, int]], streams: list[Stream], start: int, end: int, receivers: int) -> list[dict[str, int]]:
-    """Ideal ACK, EDF arbitration on original channel/SF, one retry per failed uplink."""
+    """Retry by deadline on the original pair with ideal ACK reception.
+
+    The node bitmap describes its latest first attempt. With implicit
+    deadlines an earlier release expires by the next release, so at most
+    the latest transmitted release per node can still retry at ACK time.
+    """
     pair_free = {}
     loads = [0] * (end - start)
     recovered = []

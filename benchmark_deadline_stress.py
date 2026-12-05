@@ -1,14 +1,18 @@
 """Paired single-gateway deadline experiments. Run from the repository root on Linux."""
 import argparse
 import csv
+import math
 import multiprocessing
+import os
 import random
 import signal
 import time
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from baselines import DEADLINE_CONSTRAINED_BASELINES
+from baselines import DEADLINE_CONSTRAINED_BASELINES, _run_deadline_baseline_scheduler
 from config_loader import load_config
 from data_structures import INF, Packet
 from lorawan_energy import compute_energy_matrix
@@ -108,7 +112,15 @@ def expire(*_):
     raise TimeoutError("scheduler CPU budget exceeded")
 
 
-def compare(task):
+def priority_tied_edf(*, packets, machines, P_full, H_ms, max_demod=8, E_full=None):
+    """Use EDF insertion, breaking equal deadline and release ties by priority."""
+    return _run_deadline_baseline_scheduler(
+        packets=packets, machines=machines, P_full=P_full, H_ms=H_ms,
+        max_demod=max_demod, E_full=E_full, packet_sort_key=lambda p: (p.deadline, p.release_time, -p.priority, p.id),
+    )
+
+
+def compare(task, *, priority_control=False):
     scenario, seed, budget, frame_override, device_count = task
     pairs = scenario.startswith("channel_pairs_")
     instance = channel_pairs(scenario, seed) if pairs else workload(scenario, seed, device_count)
@@ -124,6 +136,9 @@ def compare(task):
         fn = DEADLINE_CONSTRAINED_BASELINES[label]
         runs[name] = lambda fn=fn: fn(**args, H_ms=horizon, max_demod=receivers)
     order = ["Cyclic"] if frame_override else list(runs)
+    if priority_control:
+        runs["EDF-Priority"] = lambda: priority_tied_edf(**args, H_ms=horizon, max_demod=receivers)
+        order = ["EDF", "EDF-Priority", "Cyclic"]
     random.Random(seed).shuffle(order)
     rows = []
     signal.signal(signal.SIGPROF, expire)
@@ -145,17 +160,12 @@ def compare(task):
                    wall_s=round(time.perf_counter()-start, 4))
         if row["status"] == "ok":
             entries = schedule.entries
-            check_schedule_validity(entries, machines, horizon, receivers)
+            check_schedule_validity(entries, machines, horizon, receivers, packets=packets,
+                                    P_full=P, dropped_packet_ids=schedule.dropped_packet_ids)
             scheduled = {e.packet_id for e in entries}
-            dropped = set(schedule.dropped_packet_ids)
-            assert not scheduled & dropped and scheduled | dropped == set(range(len(packets)))
             loads = [0] * len(machines)
             for e in entries:
-                p = packets[e.packet_id]
-                duration = P[p.id][e.machine_id]
-                assert 0 < duration < INF and e.finish_time - e.start_time == duration
-                assert p.release_time <= e.start_time and e.finish_time <= p.deadline
-                loads[e.machine_id] += duration
+                loads[e.machine_id] += e.finish_time - e.start_time
             energy = sum(E[e.packet_id][e.machine_id] for e in entries)
             row.update(scheduled=len(entries), critical=sum(packets[i].priority == 10 for i in scheduled),
                        priority_sum=sum(packets[i].priority for i in scheduled),
@@ -171,35 +181,45 @@ def main():
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--budget", type=float, default=45)
     parser.add_argument("--output", type=Path, default=None)
-    parser.add_argument("--suite", choices=("traffic", "pairs", "frames", "extended", "scaling"), default="traffic")
+    parser.add_argument("--suite", choices=("traffic", "pairs", "frames", "extended", "scaling", "priority"), default="traffic")
     opts = parser.parse_args()
+    if opts.workers < 1 or not math.isfinite(opts.budget) or opts.budget <= 0:
+        parser.error("workers must be positive and budget must be finite and positive")
     scenarios = SCENARIOS if opts.suite == "traffic" else [f"channel_pairs_{x}" for x in (0, 50, 100)]
     frames = (200, 500) if opts.suite == "frames" else (None,)
     if opts.suite == "extended":
         scenarios = ("staggered",)
         frames = (SCENARIOS["staggered"][1],)
     devices = (1000,)
-    if opts.suite == "scaling":
+    if opts.suite in ("scaling", "priority"):
         scenarios = ("alarm_groups", "large_payload")
         devices = (100, 500, 1000, 2000, 5000)
     tasks = [(s, seed, opts.budget, frame, count) for count in devices
              for seed in SEEDS for s in scenarios for frame in frames]
     cols = ["scenario", "seed", "algorithm", "offered", "critical_offered", "eligible", "status", "cpu_s", "wall_s", "scheduled", "critical", "priority_sum", "energy_mj", "mj_per_scheduled", "max_machine_load_ms"]
-    if opts.suite == "scaling":
+    if opts.suite in ("scaling", "priority"):
         cols.append("last_finish_ms")
     if opts.suite in ("frames", "extended"):
         cols.append("frame_ms")
-    names = {"traffic": "stress", "pairs": "channel_pairs", "frames": "frame_sweep", "extended": "extended", "scaling": "scaling"}
+    names = {"traffic": "stress", "pairs": "channel_pairs", "frames": "frame_sweep", "extended": "extended", "scaling": "scaling", "priority": "priority"}
     output = opts.output or Path(f"output/deadline_{names[opts.suite]}_10k.csv")
     if opts.suite == "scaling" and opts.output is None:
         output = Path("output/deadline_packet_scaling.csv")
-    with output.open("w", newline="") as file, ProcessPoolExecutor(opts.workers, mp_context=multiprocessing.get_context("fork")) as pool:
-        writer = csv.DictWriter(file, cols, extrasaction="ignore", lineterminator="\n")
-        writer.writeheader()
-        for rows in pool.map(compare, tasks):
-            writer.writerows(rows)
+    if opts.suite == "priority" and opts.output is None:
+        output = Path("output/deadline_priority_control.csv")
+    run = partial(compare, priority_control=opts.suite == "priority")
+    output.parent.mkdir(exist_ok=True, parents=True)
+    with TemporaryDirectory(dir=output.parent) as directory:
+        temporary = Path(directory) / "trials.csv"
+        with temporary.open("w", newline="") as file, ProcessPoolExecutor(opts.workers, mp_context=multiprocessing.get_context("fork")) as pool:
+            writer = csv.DictWriter(file, cols, extrasaction="ignore", lineterminator="\n")
+            writer.writeheader()
+            for rows in pool.map(run, tasks):
+                writer.writerows(rows)
+                print(rows[0]["scenario"], rows[0]["seed"], "finished", flush=True)
             file.flush()
-            print(rows[0]["scenario"], rows[0]["seed"], "finished", flush=True)
+            os.fsync(file.fileno())
+        temporary.replace(output)
 
 
 if __name__ == "__main__":

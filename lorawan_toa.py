@@ -12,7 +12,7 @@ import math
 from functools import lru_cache
 
 from config_loader import SimConfig
-from data_structures import INF, Machine, Packet
+from data_structures import INF, Machine, Packet, packets_in_id_order
 
 LOW_DATA_RATE_THRESHOLD_MS = 16.0
 
@@ -126,6 +126,8 @@ def compute_toa_matrix(
 ) -> list[list[int]]:
     """Build the n x m Time-on-Air matrix P.
 
+    Rows are indexed by packet ID. Construct from the full dense ID set 0..n-1
+    in any order and reuse the matrix for sparse subsets.
     P[i][j] = integer ToA in ms for packet i on machine j, or INF if machine j
     would break the device duty-cycle limit (ToA > limit * period).
     """
@@ -133,7 +135,7 @@ def compute_toa_matrix(
     toa_cache: dict = {}  # (payload, sf) -> ToA
     airtimes = [[INF] * len(machines) for _ in packets]
 
-    for i, pkt in enumerate(packets):
+    for i, pkt in enumerate(packets_in_id_order(packets)):
         for j, mach in enumerate(machines):
             key = (pkt.payload_size, mach.sf)
             if key not in toa_cache:

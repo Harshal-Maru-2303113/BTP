@@ -134,7 +134,7 @@ graph TD
 
 For a single push, the first machine loses one job and retains load at least $w+1$. An interior machine ends in $[w+1,2w]$, and the terminal machine gains one job without exceeding $2w$. A machine initially at most $w$ can only receive until it enters the middle band. Once in the middle band a machine stays there. A machine initially above $2w$ can only give until it enters that band. This proves all three inequalities across successive pushes.
 
-> **Implementation note.** The Python blocking-flow routine considers every helpful machine that can still reach a sink in the fixed level graph, including moderately loaded machines. It rebuilds live successor lists after each push. It stops when no overloaded machine can reach a sink. The paper's optimized running time assumes incremental edge lists.
+> **Implementation note.** The Python blocking-flow routine considers every helpful machine that can still reach a sink in the fixed level graph, including moderately loaded machines. It builds successor/predecessor sets once per BFS phase and deletes unusable edges after each push. It stops when no overloaded machine can reach a sink. The paper's optimized running time assumes incremental edge lists.
 
 ### 3.3 Blocking Property (Theorem 2.3)
 
@@ -347,42 +347,9 @@ Therefore:
 γ(W) = b^(c(W)) ≥ b^(log_b(m)) = m
 ```
 
-Now assume for contradiction that OPT(P) ≤ w. Since u in M^+, δ_u(P, β) ≥ 2w + 1.
+For an integral solution of makespan at most w, every assigned job uses an edge with duration at most w. On this restricted graph the generalized-flow decomposition argument of Gairing, Monien and Woclaw, Theorem 3.3, excludes such a solution at the potential ceiling. We invoke the published proof for the transported rounded flow. Its comparison concerns flow sent along decomposition paths. Independently rounding and subtracting two machine loads does not establish the needed inequality.
 
-Let f* be an optimum fractional flow. Define f_tilde = f* - f and Δ_u(P) = δ_u(P, β) - δ_u(P, f*). Since OPT(P) ≤ w and δ_u(P, β) ≥ 2w + 1:
-
-```
-Δ_u(P) ≥ w + 1
-```
-
-In rounded gains: Δ_u(Γ) ≥ (1/b) · Δ_u(P) ≥ (w + 1) / b.
-
-By the decomposition theorem, all machines in M^+ ∪ M^0 are starting points of paths (since OPT requires their loads to decrease). No path endpoint can also be a starting point.
-
-Since γ(W) ≥ m for every path from u to M^-, the machines in M^- collectively receive at least:
-
-```
-((w + 1) / b) · m
-```
-
-from the flow decomposition of f_tilde through u. With at most m - 1 machines in M^-, some machine s in M^- receives at least:
-
-```
-δ_s(Γ, f*) ≥ (1/b) · (w + 1) · (m / (m - 1))
-```
-
-Since:
-```
-m / (b · (m - 1)) = m / ((1 + 1/m) · (m - 1)) = m² / (m² - 1) > 1
-```
-
-we obtain:
-
-```
-δ_s(P, f*) ≥ δ_s(Γ, f*) ≥ (1/b) · (w + 1) · (m / (m - 1)) > w + 1
-```
-
-This contradicts OPT(P) ≤ w. Therefore: **OPT(P) ≥ w + 1**
+This certificate applies to integral assignments. At w = 1, three identical rows (1,2,2,2,2) have integral optimum 2. An unrestricted fractional assignment can leave one job on machine 0 and split each remaining job between two unused machines, giving load 1 everywhere. [Published proof](https://www.sciencedirect.com/science/article/pii/S0304397507001594)
 
 ---
 
@@ -499,9 +466,9 @@ The LoRaWAN Hypercycle Scheduler produces a schedule S and a dropped set J_drop 
 | Component | Conservative Python work |
 |---|---|
 | Matrix scan | $O(nm)$ |
-| Blocking flow | With $S=n+m+A$, at most $m$ level graphs and $A$ edge-consuming pushes per graph. Rebuilding live lists, sorting successors and reversing list edges costs at most $O(m S^2 \log(2+S))$ overall. |
+| Blocking flow | With $S=n+m+A$, at most $m$ level graphs and $A$ edge-consuming pushes per graph. Scanning sources, sorting live successors and reversing residual edges costs at most $O(m S^2 \log(2+S))$ overall. |
 | Phase 1 | Multiply blocking work plus the matrix scans and shortest-path search by $O(m\log(2+m))$ iterations and $O(\log(2+\sum_i a_i))$ threshold probes. |
-| EDF placement | $O(H+n^2+mn^2\log(2+H))$ per pass. A failed pass removes one packet. |
+| EDF placement | Let $D$ count heap dispatches, including receiver waits and stale cursors after relocation. Each dispatch scans at most $n$ pending jobs, tests at most $m$ machines with at most $H+1$ segment-tree queries per machine, and can check at most $n$ prior intervals for blockers. A conservative bound per pass is $O(H+nm+D(n\log(2+H)+m(H+1)\log(2+H)+\log(2+m)))$. Between consecutive final placements or rejections each redispatch advances its machine event by at least one integer slot, so $D\le n+(n+1)m(H+1)$. A failed pass removes one packet. |
 | Constructive admission | For $q$ candidates, $O(q\log(2+q)+qm)$ per trial. A frame can test every growing prefix and invoke full packing on each failure. |
 
 These operation counts use unit-cost arithmetic. The faster complexity statements in Sections 3–6 describe the paper's edge-list implementation.

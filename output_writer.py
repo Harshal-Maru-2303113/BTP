@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from data_structures import ScheduleResult
+from data_structures import CyclicScheduleResult, ScheduleResult
 
 
 def write_schedule(result: ScheduleResult, path: str) -> None:
@@ -39,6 +39,9 @@ def write_schedule(result: ScheduleResult, path: str) -> None:
         ],
         "dropped_packet_ids": result.dropped_packet_ids,
     }
+
+    if isinstance(result, CyclicScheduleResult):
+        data["peak_frame_machine_load_ms"] = result.peak_frame_machine_load_ms
 
     with target.open("w") as f:
         json.dump(data, f, indent=2)

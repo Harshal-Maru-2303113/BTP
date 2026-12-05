@@ -13,6 +13,7 @@ Generates 6 publication-quality figures:
 import copy
 import json
 import time
+from dataclasses import asdict
 from pathlib import Path
 from typing import TypedDict
 
@@ -25,6 +26,8 @@ from lorawan_energy import compute_energy_matrix
 from lorawan_toa import compute_toa_matrix
 from packet_generator import create_machines, generate_packets
 from scheduler.cyclic_hypercycle_wrapper import run_cyclic_hypercycle_scheduler
+
+DASHBOARD_SLACK_FACTOR = 2.0
 
 # Set publication style
 plt.rcParams.update(
@@ -64,8 +67,9 @@ class ModeResults(TypedDict):
     """Measurements for a single deadline mode."""
 
     devices: list[int]
+    effective_configs: list[dict]
     packet_counts: list[int]
-    data: dict[str, dict[str, list[float]]]
+    data: dict[str, dict[str, list[float | None]]]
     apr_stats: dict[str, list[int]]
 
 
@@ -88,8 +92,9 @@ def run_experiments(
         results[mode] = {
             "devices": device_counts,
             "packet_counts": [],
+            "effective_configs": [],
             "data": {
-                algo: {"pdr": [], "energy": [], "time": [], "makespan": []}
+                algo: {"pdr": [], "admitted": [], "energy": [], "mj_per_admission": [], "time": [], "makespan": []}
                 for algo in ALGO_COLORS
             },
             "apr_stats": {"certified": [], "simulated": [], "total": []},
@@ -100,10 +105,11 @@ def run_experiments(
             cfg.traffic.num_end_devices = devs
             if mode == "stress_mode":
                 cfg.cyclic_executive.deadline_mode = "slack"
-                cfg.traffic.deadline_slack_factor = 2.0
+                cfg.traffic.deadline_slack_factor = DASHBOARD_SLACK_FACTOR
             else:
                 cfg.cyclic_executive.deadline_mode = "period"
 
+            results[mode]["effective_configs"].append(asdict(cfg))
             pkts = generate_packets(cfg, machines)
             n = len(pkts)
             results[mode]["packet_counts"].append(n)
@@ -124,7 +130,10 @@ def run_experiments(
             skips = sum(c.get("apr_shortcircuits", 0) for c in cyc_res.cycle_results)
             runs = sum(c.get("packing_runs", 0) for c in cyc_res.cycle_results)
 
-            results[mode]["data"]["Ours (Cyclic APR-Packing)"]["pdr"].append(cyc_pdr)
+            cyclic_data = results[mode]["data"]["Ours (Cyclic APR-Packing)"]
+            cyclic_data["admitted"].append(len(cyc_res.entries))
+            cyclic_data["mj_per_admission"].append(cyc_energy / len(cyc_res.entries) if cyc_res.entries else None)
+            cyclic_data["pdr"].append(cyc_pdr)
             results[mode]["data"]["Ours (Cyclic APR-Packing)"]["energy"].append(
                 cyc_energy,
             )
@@ -141,6 +150,9 @@ def run_experiments(
                 pkts, machines, airtimes, hypercycle_ms, max_demod, energies,
             )
             for b_name, b_val in baseline_res.items():
+                admitted = b_val["scheduled_count"]
+                results[mode]["data"][b_name]["admitted"].append(admitted)
+                results[mode]["data"][b_name]["mj_per_admission"].append(b_val["energy_mj"] / admitted if admitted else None)
                 results[mode]["data"][b_name]["pdr"].append(b_val["pdr_pct"])
                 results[mode]["data"][b_name]["energy"].append(b_val["energy_mj"])
                 results[mode]["data"][b_name]["time"].append(b_val["runtime_s"])
@@ -158,6 +170,8 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
     Path("output").mkdir(exist_ok=True)
     devs = results["stress_mode"]["devices"]
     packet_counts = results["stress_mode"]["packet_counts"]
+    slack_factor = results["stress_mode"]["effective_configs"][0]["traffic"]["deadline_slack_factor"]
+    stress = f"slack ×{slack_factor:.1f}"
     hypercycle_ms = base_config.network.hypercycle_duration_ms
     max_demod = base_config.gateway.max_concurrent_demodulations
 
@@ -178,7 +192,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
     ax.set_xlabel("Number of End-Devices (Traffic Load)")
     ax.set_ylabel("Packets scheduled on time (%)")
     ax.set_title(
-        "Figure 1: On-time scheduling under deadline constraints (Slack Mode)",
+        f"On-time scheduling ({stress})",
     )
     ax.set_xticks(devs)
     ax.set_xticklabels(
@@ -205,7 +219,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
             markersize=7 if "Ours" in algo else 6,
         )
     ax1.set_xlabel("Number of End-Devices (Traffic Load)")
-    ax1.set_ylabel("Total Fleet Radio Energy (mJ)")
+    ax1.set_ylabel("Energy attributed to admitted packets (mJ)")
     ax1.set_title("(a) Normal Periodic Traffic (Period Mode)")
     ax1.set_xticks(devs)
     ax1.grid(visible=True, linestyle="--", alpha=0.6)
@@ -222,14 +236,14 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
             markersize=7 if "Ours" in algo else 6,
         )
     ax2.set_xlabel("Number of End-Devices (Traffic Load)")
-    ax2.set_ylabel("Total Fleet Radio Energy (mJ)")
-    ax2.set_title("(b) Congested Traffic with Deadlines (Stress Mode)")
+    ax2.set_ylabel("Energy attributed to admitted packets (mJ)")
+    ax2.set_title(f"(b) Congested traffic ({stress})")
     ax2.set_xticks(devs)
     ax2.grid(visible=True, linestyle="--", alpha=0.6)
     ax2.legend(frameon=True, facecolor="white", framealpha=0.9, fontsize=8)
 
     plt.suptitle(
-        "Figure 2: Fleet Radio Energy Consumption (Casals et al. 2017)",
+        "Modeled Class A cycle energy of admitted packets",
         fontsize=13,
         y=1.02,
     )
@@ -351,7 +365,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
     )
     ax2.set_xlabel("Number of End-Devices")
     ax2.set_ylabel("Percentage of Admission Attempts (%)")
-    ax2.set_title("(b) Congested Traffic with Deadlines (Stress Mode)")
+    ax2.set_title(f"(b) Congested traffic ({stress})")
     ax2.set_xticks(x)
     ax2.set_xticklabels(
         [
@@ -405,7 +419,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
     cfg_cycle = copy.deepcopy(base_config)
     cfg_cycle.traffic.num_end_devices = 50
     cfg_cycle.cyclic_executive.deadline_mode = "slack"
-    cfg_cycle.traffic.deadline_slack_factor = 2.0
+    cfg_cycle.traffic.deadline_slack_factor = slack_factor
     machines = create_machines(cfg_cycle)
     pkts = generate_packets(cfg_cycle, machines)
     airtimes = compute_toa_matrix(pkts, machines, cfg_cycle)
@@ -459,7 +473,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
     ax.set_xlabel("Minor Cycle Index (tau = 10s)")
     ax.set_ylabel("Packet Count")
     ax.set_title(
-        "Figure 5: Cyclic Executive Carryover & Recovery Dynamics Across Frames",
+        f"Cyclic carryover across frames (50 devices, {stress})",
     )
     ax.set_xticks(cx)
     ax.set_xticklabels(
@@ -486,7 +500,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
             marker=ALGO_MARKERS[algo],
             linewidth=1.8 if "Ours" in algo else 1.2,
         )
-    axs[0, 0].set_title("(a) Packets scheduled on time")
+    axs[0, 0].set_title(f"(a) Packets scheduled on time ({stress})")
     axs[0, 0].set_xlabel("End-Devices")
     axs[0, 0].set_ylabel("Scheduled / offered (%)")
     axs[0, 0].grid(visible=True, linestyle="--", alpha=0.5)
@@ -501,7 +515,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
             marker=ALGO_MARKERS[algo],
             linewidth=1.8 if "Ours" in algo else 1.2,
         )
-    axs[0, 1].set_title("(b) Fleet Radio Energy (Stress Mode mJ)")
+    axs[0, 1].set_title(f"(b) Admitted-packet energy ({stress})")
     axs[0, 1].set_xlabel("End-Devices")
     axs[0, 1].set_ylabel("Energy (mJ)")
     axs[0, 1].grid(visible=True, linestyle="--", alpha=0.5)
@@ -517,7 +531,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
             linewidth=1.8 if "Ours" in algo else 1.2,
         )
     axs[0, 2].set_yscale("log")
-    axs[0, 2].set_title("(c) Scheduling Execution Runtime")
+    axs[0, 2].set_title("(c) Scheduling runtime (period deadlines)")
     axs[0, 2].set_xlabel("End-Devices")
     axs[0, 2].set_ylabel("Time (s, log scale)")
     axs[0, 2].grid(visible=True, linestyle="--", alpha=0.5, which="both")
@@ -532,7 +546,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
             marker=ALGO_MARKERS[algo],
             linewidth=1.8 if "Ours" in algo else 1.2,
         )
-    axs[1, 0].set_title("(d) Timeline Span / Makespan (ms)")
+    axs[1, 0].set_title("(d) Last finish (period deadlines)")
     axs[1, 0].set_xlabel("End-Devices")
     axs[1, 0].set_ylabel("Span (ms)")
     axs[1, 0].grid(visible=True, linestyle="--", alpha=0.5)
@@ -562,7 +576,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
         color="#ff7f0e",
         edgecolor="black",
     )
-    axs[1, 1].set_title("(e) APR Fast-Path vs Simulation (Stress)")
+    axs[1, 1].set_title(f"(e) Admission method ({stress})")
     axs[1, 1].set_xlabel("End-Devices")
     axs[1, 1].set_ylabel("Admission attempts (%)")
     axs[1, 1].set_xticks(x)
@@ -598,7 +612,7 @@ def plot_graphs(results: dict[str, ModeResults], base_config: SimConfig) -> None
     short_names = ["Ours", "FF", "NF", "EDF", "SF-Greedy"]
     bx = np.arange(len(algos))
     bars = axs[1, 2].bar(bx, mach_loads, width=0.55, color=colors, edgecolor="black")
-    axs[1, 2].set_title("(f) Peak Machine Load Makespan (ms)")
+    axs[1, 2].set_title(f"(f) Peak machine load ({cfg_def.cyclic_executive.deadline_mode} deadlines)")
     axs[1, 2].set_xlabel("Algorithm")
     axs[1, 2].set_ylabel("Max Machine Load (ms)")
     axs[1, 2].set_xticks(bx)
@@ -640,9 +654,11 @@ def main() -> None:
     results = run_experiments(device_counts, config)
 
     # Save raw json results
-    with Path("output/deadline_evaluation_results.json").open("w") as f:
+    destination = Path("output/dashboard/deadline_evaluation_results.json")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open("w") as f:
         json.dump(results, f, indent=2)
-    print("\n  Raw benchmark metrics saved to: output/deadline_evaluation_results.json")
+    print(f"\n  Raw benchmark metrics saved to {destination}")
 
     # Generate graphs
     print("\n  Generating graphs...")

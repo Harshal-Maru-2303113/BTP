@@ -104,7 +104,7 @@ def test_empty_packets() -> None:
         H_ms=config.network.hypercycle_duration_ms,
         max_demod=config.gateway.max_concurrent_demodulations,
     )
-    assert result.feasible is False
+    assert result.feasible is True
     assert len(result.entries) == 0
 
 
