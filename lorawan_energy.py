@@ -1,96 +1,25 @@
-"""
-LoRaWAN Energy Consumption Model and Exact Time-on-Air (ToA) Calculations.
+"""LoRaWAN Energy Consumption Model.
 
 References:
   1. Semtech SX1276/77/78/79 Datasheet §4.1.1.7 (Time-on-Air).
   2. LoRaWAN 1.0.3 Specification (PHY payload structure, Class A RX timing).
-  3. Casals et al., "Modeling the Energy Performance of LoRaWAN," Sensors 17(10):2364, 2017.
-  4. Bouguera et al., "Energy Consumption Model for Sensor Nodes Based on LoRa and LoRaWAN," Sensors 18(7):2104, 2018.
+  3. Casals et al., "Modeling the Energy Performance of LoRaWAN,"
+     Sensors 17(10):2364, 2017.
+  4. Bouguera et al., "Energy Consumption Model for Sensor Nodes Based on LoRa
+     and LoRaWAN," Sensors 18(7):2104, 2018.
 
 Key Models:
-  - Exact Time-on-Air: incorporates 13-byte LoRaWAN MAC layer overhead (PL = 13 + N_FOpts + N_app).
-  - Multi-state Class A cycle energy:
+  - Time-on-Air comes from lorawan_toa (PL = 13 + N_FOpts + N_app).
+  - Abstract per-uplink cost with two fixed receive windows inspired by Class A:
       E_cycle = V * sum(I_state * t_state)
       States: MCU active, Sensor read, Transmit (TX), Wait for RX1, RX1 window,
               Wait for RX2, RX2 window, and Deep Sleep.
+
 """
 
-import math
-from typing import List, Tuple, Dict, Optional
-from data_structures import Packet, Machine, INF
-
-
-def compute_phy_payload_len(app_payload_bytes: int, fopts_bytes: int = 0) -> int:
-    """
-    Calculate LoRaWAN PHY payload length (PL) in bytes:
-      PL = 13 + N_FOpts + N_app (for N_app > 0)
-         = 12 + N_FOpts         (for N_app == 0, FPort omitted)
-
-    13 bytes overhead:
-      - MHDR: 1 byte
-      - DevAddr: 4 bytes
-      - FCtrl: 1 byte
-      - FCnt: 2 bytes
-      - FPort: 1 byte
-      - MIC: 4 bytes
-    """
-    if app_payload_bytes > 0:
-        return 12 + fopts_bytes + 1 + app_payload_bytes  # 13 + fopts + app
-    return 12 + fopts_bytes
-
-
-def compute_semtech_toa_s(
-    phy_payload_bytes: int,
-    sf: int,
-    bw_hz: float = 125000.0,
-    coding_rate: int = 1,
-    preamble_symbols: int = 8,
-    crc_enabled: bool = True,
-    explicit_header: bool = True,
-) -> float:
-    """
-    Compute exact LoRaWAN Time-on-Air (seconds) according to Semtech SX1276 §4.1.1.7.
-
-    Validation Cases (BW=125kHz, CR=1, n_pre=8, crc=1, ih=0, PL=23 bytes):
-      SF7  -> 61.696 ms (0.061696 s)
-      SF12 -> 1482.752 ms (1.482752 s)
-    """
-    t_sym = (2.0 ** sf) / bw_hz
-
-    # Low data rate optimization is mandatory when symbol duration exceeds 16 ms
-    de = 1 if t_sym > 0.016 else 0
-    ih = 0 if explicit_header else 1
-    crc = 1 if crc_enabled else 0
-
-    numerator = 8 * phy_payload_bytes - 4 * sf + 28 + 16 * crc - 20 * ih
-    denominator = 4 * (sf - 2 * de)
-
-    if denominator <= 0:
-        n_payload = 8
-    else:
-        n_payload = 8 + max(
-            math.ceil(numerator / denominator) * (coding_rate + 4),
-            0
-        )
-
-    t_preamble = (preamble_symbols + 4.25) * t_sym
-    t_payload = n_payload * t_sym
-    return t_preamble + t_payload
-
-
-def compute_semtech_toa_ms(
-    phy_payload_bytes: int,
-    sf: int,
-    bw_hz: float = 125000.0,
-    coding_rate: int = 1,
-    preamble_symbols: int = 8,
-    crc_enabled: bool = True,
-    explicit_header: bool = True,
-) -> float:
-    """Compute exact Time-on-Air in milliseconds."""
-    return compute_semtech_toa_s(
-        phy_payload_bytes, sf, bw_hz, coding_rate, preamble_symbols, crc_enabled, explicit_header
-    ) * 1000.0
+from config_loader import SimConfig
+from data_structures import INF, Machine, Packet, packets_in_id_order
+from lorawan_toa import compute_phy_payload_len, compute_toa_ms
 
 
 def compute_class_a_cycle_energy(
@@ -98,33 +27,36 @@ def compute_class_a_cycle_energy(
     sf: int,
     t_cycle_s: float,
     v_supply: float = 3.3,
-    i_tx: float = 0.044,      # 44 mA transmit current
-    i_rx: float = 0.0115,     # 11.5 mA receive current
-    i_stby: float = 0.0016,   # 1.6 mA standby current
+    i_tx: float = 0.044,  # 44 mA transmit current
+    i_rx: float = 0.0115,  # 11.5 mA receive current
+    i_stby: float = 0.0016,  # 1.6 mA standby current
     i_sleep: float = 2.0e-6,  # 2 uA deep sleep current
-    i_mcu: float = 0.005,     # 5 mA MCU active current
-    t_mcu_s: float = 0.05,    # 50 ms MCU processing time
-    i_sens: float = 0.003,    # 3 mA sensor active current
-    t_sens_s: float = 0.1,    # 100 ms sensor acquisition time
-    t_rx_s: float = 0.03,     # 30 ms RX window (preamble detection)
+    i_mcu: float = 0.005,  # 5 mA MCU active current
+    t_mcu_s: float = 0.05,  # 50 ms MCU processing time
+    i_sens: float = 0.003,  # 3 mA sensor active current
+    t_sens_s: float = 0.1,  # 100 ms sensor acquisition time
+    t_rx_s: float = 0.03,  # Nominal cost duration per window.
     fopts_bytes: int = 0,
     bw_hz: float = 125000.0,
     coding_rate: int = 1,
     preamble_symbols: int = 8,
-) -> Tuple[float, float, float, float]:
-    """
-    Compute Class A operational cycle energy, transmit energy, average current, and battery life.
+    crc_enabled: bool = True,
+    explicit_header: bool = True,
+    ldr_mode: str = "auto",
+    *,
+    modeled_tx_s: float | None = None,
+) -> tuple[float, float, float, float]:
+    """Compute an independent uplink cycle cost with two fixed listening windows.
 
-    Parameters
-    ----------
-    app_payload_bytes : int
-        Sensor data payload size in bytes.
-    sf : int
-        Spreading factor (7..12).
-    t_cycle_s : float
-        End-device transmission period / cycle time in seconds.
-    v_supply : float
-        Supply voltage (typically 3.3 V).
+    Currents are in amperes, durations in seconds, voltage in volts, and
+    bandwidth in hertz. PHY options have the same meaning as in compute_toa_ms.
+
+    modeled_tx_s supplies the scheduled duration for synthetic airtime. The
+    default uses unrounded PHY airtime. Both listening windows cost t_rx_s
+    regardless of downlink data rate or clock margin. A 30 ms window is
+    shorter than one SF12 symbol at 125 kHz (32.768 ms). Gateway scheduling
+    does not reserve these device states between successive uplinks. When
+    cycles overlap, their summed cost is an abstract per-packet estimate.
 
     Returns
     -------
@@ -133,11 +65,25 @@ def compute_class_a_cycle_energy(
         e_tx_j: Transmit energy in Joules
         e_cycle_j: Total cycle energy in Joules
         i_avg_a: Average current draw in Amperes
+
     """
-    pl_phy = compute_phy_payload_len(app_payload_bytes, fopts_bytes)
-    t_tx = compute_semtech_toa_s(
-        pl_phy, sf, bw_hz, coding_rate, preamble_symbols
-    )
+    if modeled_tx_s is None:
+        pl_phy = compute_phy_payload_len(app_payload_bytes, fopts_bytes)
+        t_tx = (
+            compute_toa_ms(
+                pl_phy,
+                sf,
+                bw_hz,
+                coding_rate,
+                preamble_symbols,
+                crc_enabled,
+                explicit_header,
+                ldr_mode,
+            )
+            / 1000.0
+        )
+    else:
+        t_tx = modeled_tx_s
 
     # Class A timeline states:
     # 1. MCU wake & processing
@@ -183,9 +129,9 @@ def estimate_battery_life_years(
     battery_capacity_mah: float = 2400.0,
     derating_factor: float = 0.85,
 ) -> float:
-    """
-    Estimate device battery lifetime in years.
-      Life (hours) = (C_nominal * k_derate) / I_avg
+    """Estimate device battery lifetime in years.
+
+    Life (hours) = (C_nominal * k_derate) / I_avg.
     """
     if i_avg_a <= 0:
         return float("inf")
@@ -195,20 +141,22 @@ def estimate_battery_life_years(
 
 
 def compute_energy_matrix(
-    packets: List[Packet],
-    machines: List[Machine],
-    config,
-    P: List[List[int]],
-) -> List[List[float]]:
-    """
-    Build the n × m energy matrix E, where E[i][j] is the transmission
+    packets: list[Packet],
+    machines: list[Machine],
+    config: SimConfig,
+    P: list[list[int]],
+) -> list[list[float]]:
+    """Build the packet-by-machine energy matrix.
+
+    Supply the full dense packet ID set in any order. Each row is indexed by ID.
+    E[i][j] is the transmission
     cycle energy in millijoules (mJ) consumed by packet i if transmitted on machine j.
 
     If packet i cannot be transmitted on machine j (P[i][j] == INF), E[i][j] = INF.
     """
     n = len(packets)
     m = len(machines)
-    E = [[float(INF)] * m for _ in range(n)]
+    energies = [[float(INF)] * m for _ in range(n)]
 
     # Fetch configuration parameters or fall back to standard defaults
     energy_cfg = getattr(config, "energy", None)
@@ -228,16 +176,16 @@ def compute_energy_matrix(
     coding_rate = phy.coding_rate
     preamble_symbols = phy.preamble_symbols
 
-    # Cache energy per (payload_size, sf, period_s)
-    cache: Dict[Tuple[int, int, float], float] = {}
+    cache: dict[tuple[int, int, float, float | None], float] = {}
 
-    for i, pkt in enumerate(packets):
+    for i, pkt in enumerate(packets_in_id_order(packets)):
         period_s = max(1.0, pkt.period / 1000.0)
         for j, mach in enumerate(machines):
             if P[i][j] >= INF:
                 continue
 
-            key = (pkt.payload_size, mach.sf, period_s)
+            modeled_tx_s = P[i][j] / 1000.0 if config.toa_mode == "synthetic" else None
+            key = (pkt.payload_size, mach.sf, period_s, modeled_tx_s)
             if key not in cache:
                 _, _, e_cycle_j, _ = compute_class_a_cycle_energy(
                     app_payload_bytes=pkt.payload_size,
@@ -257,10 +205,13 @@ def compute_energy_matrix(
                     bw_hz=bw_hz,
                     coding_rate=coding_rate,
                     preamble_symbols=preamble_symbols,
+                    crc_enabled=phy.crc_enabled,
+                    explicit_header=phy.explicit_header,
+                    ldr_mode=phy.low_data_rate_optimize,
+                    modeled_tx_s=modeled_tx_s,
                 )
                 cache[key] = e_cycle_j * 1000.0  # Convert to millijoules (mJ)
 
-            E[i][j] = cache[key]
+            energies[i][j] = cache[key]
 
-    return E
-
+    return energies

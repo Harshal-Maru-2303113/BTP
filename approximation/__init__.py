@@ -1,5 +1,4 @@
-"""
-Combinatorial 2-Approximation for Unrelated Machine Makespan Minimisation.
+"""Combinatorial 2-Approximation for Unrelated Machine Makespan Minimisation.
 
 Implements the algorithm of Gairing, Monien & Woclaw (2007):
   - Binary search over candidate makespan w
@@ -10,4 +9,5 @@ References
 ----------
 M. Gairing, B. Monien, A. Woclaw, "A faster combinatorial approximation
 algorithm for scheduling unrelated parallel machines", TCS 2007.
+
 """

@@ -7,10 +7,11 @@
     "network": {
         "num_channels": 8,              // N_ch: orthogonal LoRa channels
         "spreading_factors": [7,8,9,10,11,12], // N_sf: available SFs
-        "hypercycle_duration_s": 100     // H: scheduling horizon in seconds
+        "hypercycle_duration_s": 100,    // H: scheduling horizon in seconds
+        "duty_cycle_limit": 0.01         // Max ToA / period per device; null disables
     },
     "gateway": {
-        "max_concurrent_demodulations": 8  // SX1301/SX1302 hardware limit
+        "max_concurrent_demodulations": 8  // Modelled limit; SX1301 lists 10 paths, 8 multi-SF
     },
     "traffic": {
         "num_end_devices": 50,           // Number of end devices
@@ -18,8 +19,7 @@
         "periods_s": [10,20,50,100],     // Transmission periods (MUST divide H)
         "priority_range": [1, 10],       // [Π_min, Π_max], higher = more important
         "seed": 42,                      // RNG seed for reproducibility
-        "eligible_sf_mode": "all",       // "all" | "fastest" | "random"
-        "deadline_slack_factor": 1.5     // D = r + slack × min_ToA
+        "deadline_slack_factor": 1.5     // D = r + slack × min_ToA, only in "slack" mode
     },
     "lora_phy": {
         "bandwidth_hz": 125000,          // 125 kHz standard uplink
@@ -30,10 +30,9 @@
         "low_data_rate_optimize": "auto" // "auto" | "on" | "off"
     },
     "toa_mode": "real",                  // "real" (Semtech formula) | "synthetic"
-    "time_resolution_ms": 1,             // Discretization quantum
     "validation": {
         "run_ilp_comparison": false,     // Run exact solver for comparison
-        "check_invariants": true         // Post-schedule validity checks
+        "check_invariants": true         // Algorithm and schedule validity checks
     },
     "output": {
         "schedule_file": "output/schedule.json",
@@ -50,8 +49,7 @@
         "t_mcu_s": 0.05,                   // MCU processing time (50 ms)
         "i_sens_a": 0.003,                 // Sensor acquisition current (3 mA)
         "t_sens_s": 0.1,                   // Sensor acquisition time (100 ms)
-        "t_rx_s": 0.03,                    // RX preamble detection window (30 ms)
-        "mac_header_bytes": 13             // LoRaWAN PHY payload header overhead
+        "t_rx_s": 0.03                     // RX preamble detection window (30 ms)
     },
     "cyclic_executive": {
         "enable_cyclic_mode": false,       // Master switch for cyclic executive wrapper
@@ -59,8 +57,8 @@
         "minor_cycle_durations_s": null,   // null (uniform) or list of variable durations [tau_0, tau_1, ...] summing to H
         "enable_packet_carryover": true,   // Carry dropped packets over to next cycle
         "max_carryover_cycles": 3,         // Max hops a packet can carry over
-        "carryover_priority_boost": 1.5,   // Priority increment per hop to prevent starvation
-        "deadline_mode": "period"          // "period" (D = r + T) or "slack"
+        "carryover_priority_boost": 0.0,   // Retained for compatibility; priority is unchanged
+        "deadline_mode": "period"          // "period" (D = r + T) or "slack". Applies in all modes, not only cyclic
     }
 }
 ```
@@ -71,11 +69,11 @@
 |---|---|---|
 | `num_machines` (m) | num_channels × len(spreading_factors) | 48 |
 | `hypercycle_duration_ms` | hypercycle_duration_s × 1000 | 100,000 |
-| Total packets (n) | Σ_{dev} (H / T_dev) | ~234 |
+| Total packets (n) | Σ_{dev} (H / T_dev) | 224 (234 with duty cycle off) |
 
-## Harmonic Period Constraint
+## Periods eligible for generation
 
-All periods in `periods_s` must divide `hypercycle_duration_s` (in ms):
+The generator retains periods in `periods_s` that divide `hypercycle_duration_s` (in ms):
 ```
 H_ms % (period × 1000) == 0
 ```
@@ -91,17 +89,13 @@ Automatically enabled when symbol duration T_sym > 16 ms:
 ## CLI Arguments
 
 ```bash
-python main.py [--config path] [--cyclic] [--ilp] [--verbose]
+python main.py [--config path] [--cyclic] [--certify] [--ilp] [--verbose]
 ```
-
-- `--config`, `-c`: Path to JSON configuration file
-- `--cyclic`, `-y`: Enable Cyclic Executive Mode (minor cycles under hypercycle with packet carryover)
-- `--ilp`: Run exact ILP solver for comparison
-- `--verbose`, `-v`: Print detailed scheduling logs
 
 | Flag | Effect |
 |---|---|
 | `--config` / `-c` | Path to config JSON (default: config.json) |
-| `--ilp` | Run exact ILP solver for comparison |
-| `--verbose` / `-v` | Print per-SF ToA diagnostics |
-
+| `--cyclic` / `-y` | Enable Cyclic Executive Mode (minor cycles with packet carryover) |
+| `--certify` | Print the proven lower bound on OPT against H and exit without scheduling |
+| `--ilp` | Run the ILP solver on the last Phase 1 packets, 30 s limit, not in cyclic mode |
+| `--verbose` / `-v` | Print energy range, lower bound and per-SF ToA diagnostics |

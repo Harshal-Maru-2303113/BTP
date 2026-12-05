@@ -1,19 +1,19 @@
-"""
-Structured JSON output writer.
+"""Structured JSON output writer.
 
 Writes the full schedule and statistics to separate JSON files.
 """
 
 import json
-import os
-from typing import Dict, Any
+from pathlib import Path
+from typing import Any
 
-from data_structures import ScheduleResult
+from data_structures import CyclicScheduleResult, ScheduleResult
 
 
-def write_schedule(result: ScheduleResult, path: str):
+def write_schedule(result: ScheduleResult, path: str) -> None:
     """Write the complete schedule to a JSON file."""
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
 
     data = {
         "feasible": result.feasible,
@@ -29,6 +29,7 @@ def write_schedule(result: ScheduleResult, path: str):
                 "machine_id": e.machine_id,
                 "sf": e.sf,
                 "channel": e.channel,
+                "release_time_ms": e.release_time,
                 "start_time_ms": e.start_time,
                 "finish_time_ms": e.finish_time,
                 "deadline_ms": e.deadline,
@@ -39,17 +40,21 @@ def write_schedule(result: ScheduleResult, path: str):
         "dropped_packet_ids": result.dropped_packet_ids,
     }
 
-    with open(path, "w") as f:
+    if isinstance(result, CyclicScheduleResult):
+        data["peak_frame_machine_load_ms"] = result.peak_frame_machine_load_ms
+
+    with target.open("w") as f:
         json.dump(data, f, indent=2)
 
     print(f"  Schedule written to {path}")
 
 
-def write_stats(stats: Dict[str, Any], path: str):
+def write_stats(stats: dict[str, Any], path: str) -> None:
     """Write simulation statistics to a JSON file."""
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
 
-    with open(path, "w") as f:
+    with target.open("w") as f:
         json.dump(stats, f, indent=2, default=str)
 
     print(f"  Stats written to {path}")

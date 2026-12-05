@@ -1,31 +1,30 @@
-"""
-Unsplittable-Blocking-Flow  (Algorithm 1 / Figure 1)
+"""Unsplittable-Blocking-Flow  (Algorithm 1 / Figure 1).
 
-Inner loop of the Gairing–Monien–Woclaw (2007) 2-approximation algorithm.
+Inner loop of the Gairing-Monien-Woclaw (2007) 2-approximation algorithm.
 Pushes discrete jobs along helpful paths from overloaded machines (M⁺)
-toward underloaded machines (M⁻) in the admissible shortest-path graph G'_α(w).
+toward underloaded machines (M⁻) in the admissible shortest-path graph G'_alpha(w).
 
-Complexity: O(m · A) per invocation, where A = number of feasible machine options.
+Tracks live edges incrementally within each fixed BFS level graph.
 """
 
-from typing import List, Tuple, Dict, Set, Optional
+import itertools
 
-from data_structures import INF
 from approximation.graph_utils import bfs_heights, get_admissible_successors
+from data_structures import INF
 
 
 def _build_helpful_path(
-    n: int, m: int,
+    n: int,
     v0_j: int,
-    adj: Dict[int, List[int]],
-    h: List[float],
-    loads: List[int],
-    P: List[List[int]],
+    adj: dict[int, list[int]],
+    h: list[float],
+    loads: list[int],
+    P: list[list[int]],
     w: int,
-) -> Optional[List[int]]:
-    """
-    Construct a helpful path starting from helpful machine v0_j.
-    Implements Definition 2.4 of Gairing–Monien–Woclaw (2007).
+) -> list[int] | None:
+    """Construct a helpful path starting from helpful machine v0_j.
+
+    Implements Definition 2.4 of Gairing-Monien-Woclaw (2007).
 
     A helpful path is an alternating sequence [m₀, j₀, m₁, j₁, ..., m_r]
     where:
@@ -36,21 +35,21 @@ def _build_helpful_path(
 
     Returns path list or None if no valid helpful path can be extended.
     """
-    path: List[int] = [n + v0_j]
+    path: list[int] = [n + v0_j]
     curr_mach = v0_j
 
     while True:
         mnode = n + curr_mach
-        S_m = get_admissible_successors(mnode, adj, h)
-        if not S_m:
+        machine_successors = get_admissible_successors(mnode, adj, h)
+        if not machine_successors:
             return None
-        s_job = S_m[0]
+        s_job = machine_successors[0]
         path.append(s_job)
 
-        S_j = get_admissible_successors(s_job, adj, h)
-        if not S_j:
+        job_successors = get_admissible_successors(s_job, adj, h)
+        if not job_successors:
             return None
-        next_mnode = S_j[0]
+        next_mnode = job_successors[0]
         next_mach = next_mnode - n
         path.append(next_mnode)
 
@@ -65,10 +64,10 @@ def _build_helpful_path(
             return path
 
         # Condition (3): Intermediate machine check
-        S_next = get_admissible_successors(next_mnode, adj, h)
-        if not S_next:
+        next_successors = get_admissible_successors(next_mnode, adj, h)
+        if not next_successors:
             return None
-        s_next_job = S_next[0]
+        s_next_job = next_successors[0]
         p_give = P[s_next_job][next_mach]
         if p_give >= INF:
             return None
@@ -77,20 +76,19 @@ def _build_helpful_path(
         if w + 1 <= new_load <= 2 * w:
             curr_mach = next_mach
             continue
-        else:
-            return None
+        return None
 
 
 def unsplittable_blocking_flow(
-    n: int, m: int,
-    alpha: List[int],
-    loads: List[int],
-    admissible_adj: Dict[int, List[int]],
-    P: List[List[int]],
+    n: int,
+    m: int,
+    alpha: list[int],
+    loads: list[int],
+    admissible_adj: dict[int, list[int]],
+    P: list[list[int]],
     w: int,
-) -> Tuple[List[int], int]:
-    """
-    Algorithm 1: Unsplittable-Blocking-Flow.
+) -> tuple[list[int], int]:
+    """Algorithm 1: Unsplittable-Blocking-Flow.
 
     Parameters
     ----------
@@ -101,7 +99,7 @@ def unsplittable_blocking_flow(
     loads : List[int]
         Current machine loads (modified in-place).
     admissible_adj : Dict[int, List[int]]
-        Adjacency list of the admissible graph G'_α(w).
+        Adjacency list of the admissible graph G'_alpha(w).
     P : List[List[int]]
         ToA processing time matrix.
     w : int
@@ -110,61 +108,53 @@ def unsplittable_blocking_flow(
     Returns
     -------
     (alpha, phases)
+
     """
     total = n + m
-    adj: Dict[int, List[int]] = {u: list(nbrs) for u, nbrs in admissible_adj.items()}
+    adj: dict[int, list[int]] = {u: list(nbrs) for u, nbrs in admissible_adj.items()}
     phases = 0
-    max_phases = m
-
-    while phases < max_phases:
-        m_minus = [j for j in range(m) if loads[j] <= w]
-        m_plus = [j for j in range(m) if loads[j] >= 2 * w + 1]
-
-        if not m_minus or not m_plus:
+    while True:
+        sinks = [j for j in range(m) if loads[j] <= w]
+        h = bfs_heights(total, n, adj, sinks)
+        depth = min(
+            (h[n + j] for j in range(m) if loads[j] > 2 * w), default=float("inf"),
+        )
+        if depth == float("inf"):
             break
-
-        h = bfs_heights(total, n, adj, m_minus)
-        reachable_m_plus = [j for j in m_plus if h[n + j] < float("inf")]
-        if not reachable_m_plus:
-            break
-
         phases += 1
-        pushed_any = False
-
-        while True:
-            m_minus = [j for j in range(m) if loads[j] <= w]
-            m_plus = [j for j in range(m) if loads[j] >= 2 * w + 1]
-            if not m_minus or not m_plus:
-                break
-
-            # Find helpful machines (Definition 2.3)
-            helpful_machines = []
-            for j in m_plus:
-                mnode = n + j
-                hj = h[mnode]
-                if hj == float("inf"):
-                    continue
-                S_m = get_admissible_successors(mnode, adj, h)
-                if not S_m:
-                    continue
-                s_job = S_m[0]
-                if P[s_job][j] >= INF:
-                    continue
-                if loads[j] >= w + 1 + P[s_job][j]:
-                    helpful_machines.append((hj, j))
-
-            if not helpful_machines:
-                break
-
-            # Choose helpful machine of minimum height
-            min_h = min(item[0] for item in helpful_machines)
-            v0_j = min(j for (hj, j) in helpful_machines if hj == min_h)
-
-            # Construct helpful path (Definition 2.4)
-            path = _build_helpful_path(n, m, v0_j, adj, h, loads, P, w)
-            if path is None or len(path) < 3:
-                h[n + v0_j] = float("inf")
+        order = sorted((u for u in adj if h[u] <= depth), key=h.__getitem__)
+        # Within a fixed BFS phase, reversed path edges go uphill. Live
+        # downhill edges can only disappear, including when a sink fills.
+        live = {n + j for j in sinks}
+        successors = {}
+        predecessors = {}
+        for u in order:
+            if h[u] == 0:
                 continue
+            choices = {v for v in adj[u] if v in live and h[u] == h[v] + 1}
+            if choices:
+                live.add(u)
+                successors[u] = choices
+                for v in choices:
+                    predecessors.setdefault(v, set()).add(u)
+        while any(
+            loads[j] > 2 * w and n + j in live and h[n + j] == depth for j in range(m)
+        ):
+            # Definition 2.3 includes moderately loaded machines. Such a machine
+            # can have to send its own job first to make room for an upstream push.
+            source = min(
+                (
+                    j
+                    for j in range(m)
+                    if n + j in successors
+                    and loads[j] >= w + 1 + P[min(successors[n + j])][j]
+                ),
+                key=lambda j: (h[n + j], j),
+            )
+            path = _build_helpful_path(n, source, successors, h, loads, P, w)
+            if path is None:
+                msg = "Minimum-height helpful machine has no helpful path"
+                raise RuntimeError(msg)
 
             # Push jobs along the helpful path: [m0, j0, m1, j1, ..., mr]
             num_swaps = (len(path) - 1) // 2
@@ -188,9 +178,20 @@ def unsplittable_blocking_flow(
                 if job_idx not in adj[n + new_m]:
                     adj[n + new_m].append(job_idx)
 
-            pushed_any = True
-
-        if not pushed_any:
-            break
+            removed = list(itertools.pairwise(path))
+            terminal = path[-1]
+            if h[terminal] == 0 and loads[terminal - n] > w:
+                live.discard(terminal)
+                removed.extend((u, terminal) for u in predecessors.get(terminal, ()))
+            while removed:
+                u, v = removed.pop()
+                if v not in successors.get(u, ()):
+                    continue
+                successors[u].remove(v)
+                predecessors[v].discard(u)
+                if not successors[u]:
+                    del successors[u]
+                    live.remove(u)
+                    removed.extend((parent, u) for parent in predecessors.get(u, ()))
 
     return alpha, phases

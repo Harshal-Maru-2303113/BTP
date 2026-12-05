@@ -17,6 +17,9 @@
 7. [Extension to the LoRaWAN Hypercycle Scheduler](#7-extension-to-the-lorawan-hypercycle-scheduler)
 8. [Complete Running Time Analysis](#8-complete-running-time-analysis)
 9. [Summary of All Guarantees](#9-summary-of-all-guarantees)
+10. [Pre-scheduling lower bound](#10-a-proven-lower-bound-on-opt)
+11. [Constructive frame admission](#11-constructive-frame-admission)
+12. [Exact benchmark optimum](#12-exact-benchmark-optimum)
 
 ---
 
@@ -111,7 +114,7 @@ graph TD
 
 ### 3.1 Helpful Machines and Helpful Paths
 
-> **Definition (Helpful Machine).** A machine j in M^+ is *helpful* if h(j) < INF and δ_j(α) ≥ w + 1 + p_{s(j), j}, where s(j) is the first admissible successor of j and h(j) is its height (hop-distance to M^-).
+> **Definition (Helpful Machine).** A machine j with a live admissible successor is *helpful* if h(j) < INF and δ_j(α) ≥ w + 1 + p_{s(j), j}, where s(j) is the first admissible successor of j and h(j) is its height (hop-distance to M^-).
 
 > **Definition (Helpful Path).** A helpful path v_0, v_1, ..., v_r alternates between machines (v_{2i} in M) and jobs (v_{2i+1} in J) such that:
 > 1. v_0 is a helpful machine of minimum height
@@ -129,29 +132,9 @@ graph TD
 
 **Proof.**
 
-*Part (1):* Machines in M^- serve as terminal nodes of helpful paths. By Definition (Helpful Path), condition (4), the terminal machine v_r receives a job but its load remains ≤ 2w. Since v_r in M^- initially had load ≤ w, it receives additional load but its total load only increases. Furthermore, M^- machines never send jobs away (they are sinks in the level graph). Therefore δ_j(P, β) ≥ δ_j(P, α). (End Part 1)
+For a single push, the first machine loses one job and retains load at least $w+1$. An interior machine ends in $[w+1,2w]$, and the terminal machine gains one job without exceeding $2w$. A machine initially at most $w$ can only receive until it enters the middle band. Once in the middle band a machine stays there. A machine initially above $2w$ can only give until it enters that band. This proves all three inequalities across successive pushes.
 
-*Part (2):* For intermediate machines v_{2i} with 0 < i < r/2, the helpful path simultaneously removes one job and receives another. By condition (3) of the helpful path definition:
-
-```
-w + 1 ≤ δ_{v_{2i}} + p_{s(v_{2i-2}), v_{2i}} - p_{s(v_{2i}), v_{2i}} ≤ 2w
-```
-
-This ensures v_{2i} remains in M^0. (End Part 2)
-
-*Part (3):* The starting machine v_0 in M^+ gives away job s(v_0) but does not receive any job. By the helpful machine condition:
-
-```
-δ_{v_0}(α) ≥ w + 1 + p_{s(v_0), v_0}
-```
-
-After reassigning s(v_0):
-
-```
-δ_{v_0}(β) = δ_{v_0}(α) - p_{s(v_0), v_0} ≥ w + 1
-```
-
-So the load decreases but remains ≥ w + 1. No machine in M^+ receives additional load since they only appear at the start of helpful paths. (End Part 3)
+> **Implementation note.** The Python blocking-flow routine considers every helpful machine that can still reach a sink in the fixed level graph, including moderately loaded machines. It builds successor/predecessor sets once per BFS phase and deletes unusable edges after each push. It stops when no overloaded machine can reach a sink. The paper's optimized running time assumes incremental edge lists.
 
 ### 3.3 Blocking Property (Theorem 2.3)
 
@@ -191,10 +174,10 @@ We prove this is an invariant of the algorithm by induction on the iterations.
 For each job i_k on the path, the backward edge from the current assignment has gain γ_{i_k, α(i_k)}^(-1) (the reciprocal) and the forward edge to the next machine has gain γ_{i_k, u_k}. The product for each job's two edges is:
 
 ```
-γ_{i_k, u_k} / γ_{i_k, α(i_k)} ≥ (b^floor(log_b(p_{i_k, u_k}))) / (b^floor(log_b(p_{i_k, α(i_k)}))) · (1 / b)
+γ_{i_k, u_k} / γ_{i_k, α(i_k)} = b^floor(log_b(p_{i_k, u_k})) / b^floor(log_b(p_{i_k, α(i_k)}))
 ```
 
-Since α(i_k) was chosen as the machine with minimum p_{i_k, j}, we have p_{i_k, α(i_k)} ≤ p_{i_k, u_k}, which gives c_{i_k, α(i_k)} ≤ c_{i_k, u_k}. Therefore γ(W) ≥ 1 initially. (Base case holds)
+Since α(i_k) was chosen as the machine with minimum p_{i_k, j} among those with p ≤ w, we have p_{i_k, α(i_k)} ≤ p_{i_k, u_k}, which gives c_{i_k, α(i_k)} ≤ c_{i_k, u_k}. Therefore γ(W) ≥ 1 initially. (Base case holds)
 
 **Inductive step:** Assume the claim holds before a reassignment. The algorithm only reassigns jobs along shortest paths from M^+_min (the set of M^+ machines with minimum potential) to M^-.
 
@@ -364,42 +347,9 @@ Therefore:
 γ(W) = b^(c(W)) ≥ b^(log_b(m)) = m
 ```
 
-Now assume for contradiction that OPT(P) ≤ w. Since u in M^+, δ_u(P, β) ≥ 2w + 1.
+For an integral solution of makespan at most w, every assigned job uses an edge with duration at most w. On this restricted graph the generalized-flow decomposition argument of Gairing, Monien and Woclaw, Theorem 3.3, excludes such a solution at the potential ceiling. We invoke the published proof for the transported rounded flow. Its comparison concerns flow sent along decomposition paths. Independently rounding and subtracting two machine loads does not establish the needed inequality.
 
-Let f* be an optimum fractional flow. Define f_tilde = f* - f and Δ_u(P) = δ_u(P, β) - δ_u(P, f*). Since OPT(P) ≤ w and δ_u(P, β) ≥ 2w + 1:
-
-```
-Δ_u(P) ≥ w + 1
-```
-
-In rounded gains: Δ_u(Γ) ≥ (1/b) · Δ_u(P) ≥ (w + 1) / b.
-
-By the decomposition theorem, all machines in M^+ ∪ M^0 are starting points of paths (since OPT requires their loads to decrease). No path endpoint can also be a starting point.
-
-Since γ(W) ≥ m for every path from u to M^-, the machines in M^- collectively receive at least:
-
-```
-((w + 1) / b) · m
-```
-
-from the flow decomposition of f_tilde through u. With at most m - 1 machines in M^-, some machine s in M^- receives at least:
-
-```
-δ_s(Γ, f*) ≥ (1/b) · (w + 1) · (m / (m - 1))
-```
-
-Since:
-```
-m / (b · (m - 1)) = m / ((1 + 1/m) · (m - 1)) = m² / (m² - 1) > 1
-```
-
-we obtain:
-
-```
-δ_s(P, f*) ≥ δ_s(Γ, f*) ≥ (1/b) · (w + 1) · (m / (m - 1)) > w + 1
-```
-
-This contradicts OPT(P) ≤ w. Therefore: **OPT(P) ≥ w + 1**
+This certificate applies to integral assignments. At w = 1, three identical rows (1,2,2,2,2) have integral optimum 2. An unrestricted fractional assignment can leave one job on machine 0 and split each remaining job between two unused machines, giving load 1 everywhere. [Published proof](https://www.sciencedirect.com/science/article/pii/S0304397507001594)
 
 ---
 
@@ -418,8 +368,11 @@ in time O(m² · A · log m · log(n · U)).
 We perform binary search over w in [w_min, w_max], where:
 
 ```
-w_min = max_{i in J} min_{j in M} p_ij,    w_max = O(n · U)
+w_min = max( max_{i in J} min_{j in M} p_ij, ceil(sum_i min_j p_ij / m) )
+w_max = sum_i min_j p_ij
 ```
+
+w_max is a valid upper bound on OPT, because all jobs on their fastest machines have load at most this sum. Both bounds on OPT are immediate, so if w* = w_min the first call below is not needed.
 
 We locate the critical threshold w* such that:
 - Unsplittable-Truemper(α, P, C, w* - 1) returns with M^+ ≠ ∅
@@ -434,6 +387,8 @@ Therefore:
 ```
 Cost(P, α) = max_j δ_j(P, α) ≤ 2w* ≤ 2 · OPT(P)
 ```
+
+Regression checks compare small assignments with exhaustive enumeration.
 
 **Running time:** Each call to Unsplittable-Truemper costs O(m² · A · log m). The binary search executes O(log(w_max - w_min)) = O(log(n · U)) iterations. Total:
 
@@ -452,40 +407,19 @@ Your LoRaWAN Hypercycle Scheduler (Algorithm 3) extends the base 2-approximation
 | Phase | Function | Guarantee |
 |---|---|---|
 | **Phase 1** | Binary search + Unsplittable-Truemper | C_max_mach(α) ≤ 2 · OPT(P) |
-| **Phase 2** | Per-channel EDF timeline + segment tree demod tracking | Non-preemption + Ω(t) ≤ 8 |
-| **Phase 3** | Priority-based packet dropping | Graceful degradation |
+| **Phase 2** | Per-machine EDF timeline + segment tree demod tracking + deadline-aware repair | Non-preemption + Ω(t) ≤ 8, load ≤ 2w* |
+| **Phase 3** | Priority-based packet dropping | Terminates, keeps load ≤ 2w* |
 
-### 7.2 Preservation of the 2-Approximation Under Dropping
+### 7.2 What Dropping Preserves
 
-**Claim.** The 2-approximation guarantee C_max_mach(α) ≤ 2 · OPT(P) is preserved under the dropping strategy.
+Let J_P1 be the packets of the last Phase 1 run, with threshold w*.
 
-**Proof.**
+**Claim.** The final assignment satisfies C_max_mach(α_final) ≤ 2w* ≤ 2 · OPT(J_P1, P).
 
-When Phase 2 or Phase 3 drops a packet J* from the candidate set J_cand and prunes the assignment α:
+**Proof.** Phase 1 gives δ_j ≤ 2w*. Phase 1.5 and the Phase 2 repair only accept a move if the target load stays ≤ min(2w*, H). A move lowers the source load. Dropping a packet only lowers a load. So every load stays ≤ 2w*, and w* ≤ OPT(J_P1, P) by Theorem 3.3. ∎
 
-1. **Assignment pruning without Phase 1 re-run:** Removing a packet J* from the assignment α can only **decrease** the load δ_j on its assigned machine α(J*) = j:
-
-```
-δ_j' = δ_j - p_{J*, j} ≤ δ_j ≤ 2w*
-```
-
-All other machine loads remain unchanged. Therefore:
-
-```
-C_max_mach(α') = max_j δ_j' ≤ max_j δ_j = C_max_mach(α) ≤ 2w*
-```
-
-2. **The OPT for the reduced problem:** Let J' = J_cand \ {J*}. Then OPT(J', P) ≤ OPT(J_cand, P) since fewer jobs means a potentially better optimum. But the assignment is also lighter, so the ratio is preserved.
-
-3. **When Phase 1 re-runs** (due to makespan > H): The algorithm re-executes the full 2-approximation on the reduced candidate set, which by Theorem 3.4 produces a fresh assignment satisfying C_max_mach ≤ 2 · OPT(J', P).
-
-In all cases, the **machine load makespan** of the final schedule satisfies:
-
-```
-C_max_mach(α_final) ≤ 2 · OPT(J_sched, P)
-```
-
-where J_sched is the final set of scheduled packets.
+> [!WARNING]
+> The bound does **not** hold against OPT of the scheduled subset alone. Dropping packets can lower OPT below w*. Example: m = 10, ten jobs of length 100 on any machine, and ten light jobs of length 20 all assigned to one machine. Load is 200 ≤ 2w*. After dropping the ten heavy jobs, OPT of the rest is 20 and the ratio is 10.
 
 ### 7.3 Timeline Makespan vs. Machine Load Makespan
 
@@ -497,7 +431,7 @@ The timeline span accounts for:
 - Non-preemptive serialization gaps
 - Demodulation-aware time-shifting
 
-The relationship between them is bounded:
+For the scheduled packets, the relationship is:
 
 ```
 C_max_mach(α) ≤ C_max_time ≤ H
@@ -515,13 +449,13 @@ The LoRaWAN Hypercycle Scheduler produces a schedule S and a dropped set J_drop 
 
 1. **2-Approximation on Machine Load:**
    ```
-   C_max_mach(α) ≤ 2 · OPT(J_sched, P)    where J_sched = J \ J_drop
+   C_max_mach(α) ≤ 2w* ≤ 2 · OPT(J_P1, P)    where J_P1 = packets of the last Phase 1 run
    ```
 2. **Feasibility Invariants:** For all scheduled packets in S:
    - **Non-preemption:** No two transmissions overlap on the same (SF, Channel) pair
-   - **Deadline compliance:** f_i ≤ D_i for all i in J_sched
+   - **Release and deadline:** r_i ≤ s_i and f_i ≤ D_i for all i in J_sched
    - **Demod constraint:** Ω(t) ≤ 8 for all t in [0, H]
-3. **Dropping Minimality:** Packets are dropped in order of (lowest priority, latest deadline, highest ID), ensuring higher-priority packets are preserved.
+3. **Drop rule:** The dropped packet is the lowest by (priority, -deadline, id) among the offenders and the scheduled packets that block them. This is a heuristic. It does not guarantee that the set of scheduled packets is maximal, or that every kept packet has higher priority than every dropped one.
 
 ---
 
@@ -529,40 +463,15 @@ The LoRaWAN Hypercycle Scheduler produces a schedule S and a dropped set J_drop 
 
 ### 8.1 Per-Component Breakdown
 
-| Component | Complexity |
+| Component | Conservative Python work |
 |---|---|
-| ToA matrix computation | O(n · m) |
-| Dijkstra shortest paths (per Truemper iteration) | O(A · log(n + m)) |
-| Unsplittable-Blocking-Flow (inner loop) | O(m · A) |
-| Unsplittable-Truemper (outer loop) | O(m² · A · log m) |
-| Binary search | O(log(w_max - w_min)) calls |
-| **Phase 1 total** | **O(m² · A · log m · log Δw)** |
-| Per-channel EDF sort | O(n · log n) |
-| Segment tree demod tracking | O(n · log H) |
-| Min-heap channel progression | O(n · log m) |
-| **Phase 2 single pass** | **O(n · (log n + log m + log H))** |
-| **Phase 3 drops (worst case)** | **O(k_drop · n · (log m + log H))** |
+| Matrix scan | $O(nm)$ |
+| Blocking flow | With $S=n+m+A$, at most $m$ level graphs and $A$ edge-consuming pushes per graph. Scanning sources, sorting live successors and reversing residual edges costs at most $O(m S^2 \log(2+S))$ overall. |
+| Phase 1 | Multiply blocking work plus the matrix scans and shortest-path search by $O(m\log(2+m))$ iterations and $O(\log(2+\sum_i a_i))$ threshold probes. |
+| EDF placement | Let $D$ count heap dispatches, including receiver waits and stale cursors after relocation. Each dispatch scans at most $n$ pending jobs, tests at most $m$ machines with at most $H+1$ segment-tree queries per machine, and can check at most $n$ prior intervals for blockers. A conservative bound per pass is $O(H+nm+D(n\log(2+H)+m(H+1)\log(2+H)+\log(2+m)))$. Between consecutive final placements or rejections each redispatch advances its machine event by at least one integer slot, so $D\le n+(n+1)m(H+1)$. A failed pass removes one packet. |
+| Constructive admission | For $q$ candidates, $O(q\log(2+q)+qm)$ per trial. A frame can test every growing prefix and invoke full packing on each failure. |
 
-### 8.2 Overall Bounds
-
-**Worst-case** (pathological: Phase 1 re-runs n times):
-```
-T_worst = O(n · m² · A · log m · log Δw + n² · (log m + log H))
-```
-
-**Practical bound** (Phase 1 runs once, k_drop packets dropped in Phase 2/3):
-```
-T_practical = O(m² · A · log m · log Δw + k_drop · n · (log m + log H))
-```
-
-**For fixed LoRaWAN hardware** (m = 48 is constant, A ≤ n · m):
-```
-T_fixed-m = O(n · log Δw + n² · log H)
-```
-
-When no drops occur (k_drop = 0): **quasi-linear time** `O(n · (log n + log H))`.
-
----
+These operation counts use unit-cost arithmetic. The faster complexity statements in Sections 3–6 describe the paper's edge-list implementation.
 
 ## 9. Summary of All Guarantees
 
@@ -570,19 +479,19 @@ When no drops occur (k_drop = 0): **quasi-linear time** `O(n · (log n + log H))
 
 | Property | Guarantee | Source |
 |---|---|---|
-| Machine load makespan | C_max_mach ≤ 2 · OPT | Theorem 3.4 (Gairing et al.) |
+| Machine load makespan | C_max_mach ≤ 2 · OPT(J_P1) | Theorem 3.4 (Gairing et al.), §7.2 |
 | Lower bound certificate | If Truemper fails → OPT ≥ w + 1 | Theorem 3.3 |
-| Approximation factor | **2** (tight against Lenstra et al.'s 3/2 lower bound) | Binary search + Theorem 3.3 + 3.4 |
-| Dropping preserves ratio | C_max_mach(α') ≤ 2 · OPT(J') | §7.2 |
+| Approximation factor | **2**. No polynomial algorithm beats 3/2 unless P = NP (Lenstra et al.), and the gap is open | Binary search + Theorem 3.3 + 3.4 |
+| Dropping | Load stays ≤ 2w*, not ≤ 2 · OPT of the scheduled subset | §7.2 |
 
 ### Feasibility
 
 | Constraint | Enforcement Mechanism |
 |---|---|
-| Non-preemption per (SF, CH) | EDF per-channel cursor |
-| Deadline f_i ≤ D_i | Phase 2 deadline check |
+| Non-preemption per (SF, CH) | EDF per-machine cursor |
+| Release and deadline | Phase 2 placement check |
 | Demod limit Ω(t) ≤ 8 | Segment tree range-max query |
-| Hypercycle C_max_time ≤ H | Phase 1 makespan vs. H check |
+| Hypercycle C_max_time ≤ H | Phase 2 placement check (finish ≤ min(D_i, H)) |
 
 ### Key Proof Chain
 
@@ -593,108 +502,61 @@ Lemma 2.2 (Load Invariance)
               └── Lemma 3.2 (Lower Bound from Flow Decomposition)
                     └── Theorem 3.3 (OPT ≥ w + 1 Certificate, O(m² · A · log m))
                           └── Theorem 3.4 (2-Approximation via Binary Search)
-                                └── LoRaWAN Extension (§7: Phases 2+3 preserve ratio)
+                                └── LoRaWAN Extension (§7: load ≤ 2w* survives Phases 1.5, 2, 3)
 ```
 
 ---
 
-## 10. Proof of A Priori Feasibility via the LST/GAP Upper Bound Certificate
+## 10. A Proven Lower Bound on OPT
 
-### 10.1 Motivation: Simulation-Free Schedulability Verification
-In mission-critical LoRaWAN IoT infrastructure, network operators require formal guarantees that all periodic packet deadlines will be met before physical deployment. Rather than running empirical simulations or trial-and-error tests, we establish an **analytical feasibility proof** by deriving an independent upper bound $X$ from classical scheduling theory (Lenstra, Shmoys, Tardos 1990; Potts 1985).
+An earlier version of this document claimed a closed-form upper bound X_tight = 2(⌈W/m⌉ + p_max) with C_max ≤ 2 · OPT ≤ X_tight. That claim was false and has been removed: on the original benchmark X_tight = 804 ms while the load was 1,545 ms, and its proof inferred an upper bound on w* with no argument. It also ignored deadlines and the demod limit. A related claim about rounding an LP with an energy constraint has been removed too, because no code used it and its proof did not hold.
 
-If the upper bound satisfies:
-$$2 \cdot \text{OPT} \le X \le H$$
-then by mathematical transitivity, the makespan under our 2-approximation scheduler is strictly bounded by $H$, guaranteeing **100% feasibility with zero packet drops a priori without executing any simulation**.
+What the code computes instead is a lower bound (`theoretical_lower_bound`).
 
----
+**Theorem.** Let a_i = min_j p_ij, let r_j = max_i a_i / p_ij over finite entries, and let F_j be the total time of jobs whose only usable machine is j. Then:
 
-### 10.2 The Lenstra–Shmoys–Tardos (1990) LP Relaxation & Rounding Theorem
+```
+OPT ≥ max( max_i a_i,  max_j F_j,  ceil( sum_i a_i / sum_j r_j ) )
+```
 
-#### Definition (Parametric Feasibility LP)
-For a candidate makespan $T$ and fleet radio energy budget $\mathcal{E}_{\text{budget}}$, let $\text{LP}(T)$ be the continuous linear program:
-$$\begin{aligned}
-\sum_{j \in \mathcal{M}} x_{ij} &= 1 && \forall i \in \mathcal{J} \quad && \text{(Packet Conservation)} \\
-\sum_{i \in \mathcal{J}} x_{ij} \cdot p_{ij} &\le T && \forall j \in \mathcal{M} \quad && \text{(Machine Capacity Bound)} \\
-x_{ij} &= 0 && \forall (i, j) \text{ with } p_{ij} > T \text{ or } p_{ij} = \infty \quad && \text{(Infeasible ToA Filtering)} \\
-x_{ij} &= 0 && \forall (i, j) \text{ with } p_{ij} > D_i \quad && \text{(Deadline Feasibility)} \\
-\sum_{i \in \mathcal{J}} \sum_{j \in \mathcal{M}} x_{ij} \cdot E_{ij} &\le \mathcal{E}_{\text{budget}} && && \text{(Fleet Energy Constraint)} \\
-x_{ij} &\ge 0 && \forall i \in \mathcal{J}, j \in \mathcal{M}
-\end{aligned}$$
+**Proof.** The first two terms are immediate. Let x be a fractional assignment with loads ≤ L. Since a_i ≤ r_j · p_ij for every usable pair:
 
-#### Theorem 10.1 (LST Bipartite Matching Rounding Bound)
-*If $\text{LP}(T)$ is feasible, an extreme point (basic feasible solution) $x^*$ can be rounded in polynomial time into an integral schedule $\hat{x} \in \{0, 1\}^{n \times m}$ such that:*
-$$\sum_{i=1}^n \hat{x}_{ij} p_{ij} \le T + \max_{i: x^*_{ij} > 0} p_{ij} \le 2T \quad \forall j \in \mathcal{M}$$
-*and $\sum_{i,j} \hat{x}_{ij} E_{ij} \le \mathcal{E}_{\text{budget}}$.*
+```
+sum_i a_i = sum_ij x_ij a_i ≤ sum_j r_j sum_i x_ij p_ij ≤ L · sum_j r_j
+```
 
-#### Proof
-1. **Polyhedral Rank Bound:** The constraint matrix has $n$ job constraints, $m$ machine constraints, and 1 energy constraint. Any basic feasible solution (vertex of the LP polytope) has at most $n + m + 1$ strictly positive variables ($x^*_{ij} > 0$).
-2. **Fractional Bipartite Graph:** Let $G_F = (\mathcal{J}_F \cup \mathcal{M}_F, E_F)$ be the bipartite graph of fractional variables ($0 < x^*_{ij} < 1$). Since each job $i \in \mathcal{J}_F$ has degree at least 2, the number of edges $|E_F| \le |\mathcal{J}_F| + |\mathcal{M}_F|$.
-3. **Cycle Elimination:** Standard cycle-canceling transfers fractional load along any cycle in $G_F$ until at least one variable reaches 0 or 1, preserving all machine loads and energy bounds. Thus, $G_F$ is a forest of pseudo-trees.
-4. **Matching:** In every component tree, rooted at an underloaded machine, each fractional job is matched to a distinct child machine.
-5. **Load Bound:** Because each machine $j$ receives at most one fractional job $i^*$ from the matching:
-   $$\hat{L}_j = \sum_{i: x^*_{ij}=1} p_{ij} + p_{i^* j} \le \sum_{i=1}^n x^*_{ij} p_{ij} + p_{i^* j} \le T + \max_{i: x^*_{ij} > 0} p_{ij}$$
-6. Since $x^*_{ij} > 0$ requires $p_{ij} \le T$, we obtain $\hat{L}_j \le T + T = 2T$. Setting $T = \text{OPT}_{\text{LP}} \le \text{OPT}$ yields:
-   $$X_{\text{LST}} \le 2 \cdot \text{OPT}_{\text{LP}} \le 2 \cdot \text{OPT}$$
-$\blacksquare$
+OPT is an integer, so the ceiling is valid. ∎
 
----
+Since r_j ≤ 1, the third term is at least ⌈W/m⌉.
 
-### 10.3 The Closed-Form Schedulability Certificate
+**How to use it.** If the bound exceeds H, some packet must be dropped. If it does not, nothing is proven. For example, 100 packets at t = 0 with 100 ms deadlines have a low bound, yet the scheduler drops most of them.
 
-To evaluate feasibility in $\mathcal{O}(n \cdot m)$ time without solving a linear program, we derive a closed-form analytical upper bound $X$.
+For any eligible machine set $S$, group the jobs whose finite entries occur exactly on $S$. Their total minimum airtime must be processed on those machines. Dividing that work by $|S|$ and rounding up gives another lower bound. Taking the maximum across groups includes the singleton forced-load term. On the default matrix this raises the pre-scheduling bound to 1,237 ms.
 
-#### Definition (Workload Parameters)
-- Minimum feasible ToA per packet: $p_i^{\min} = \min_{j \in \mathcal{M}} p_{ij}$.
-- Total minimal fleet workload: $W = \sum_{i=1}^n p_i^{\min}$.
-- Average machine workload: $L_{\text{avg}} = \frac{W}{m}$.
-- Maximum single-packet transmission time: $p_{\max} = \max_{i=1}^n p_i^{\min}$.
+## 11. Constructive frame admission
 
-#### Lemma 10.2 (Universal Lower Bound on Optimal Makespan)
-*For any valid schedule (including the true optimum $\text{OPT}$):*
-$$\text{OPT} \ge \max\left( \left\lceil \frac{W}{m} \right\rceil, \; p_{\max} \right)$$
+For each trial set let $a_i=\min_j p_{ij}$ and $L=\max(\max_i a_i,\lceil\sum_i a_i/m\rceil)$. Every assignment spends at least $a_i$ on packet $i$, so $L\leq\mathrm{OPT}$ for the machine-load objective.
 
-#### Theorem 10.3 (A Priori Feasibility Certificate)
-*Define the analytical bound:*
-$$X_{\text{tight}} = 2 \left( \left\lceil \frac{W}{m} \right\rceil + p_{\max} \right)$$
-*If $X_{\text{tight}} \le H$, then any 2-approximation scheduler is guaranteed to achieve a makespan $\le H$. Specifically:*
-$$C_{\max}^{\text{mach}}(\alpha) \le 2 \cdot \text{OPT} \le X_{\text{tight}} \le H$$
-*and all packets are 100% schedulable with zero deadline drops without requiring simulation.*
+The fast path processes packets in deadline order. It chooses a finite machine option with duration at most $L$ and resulting load at most $2L$. The start is the latest of release, machine availability and earliest receiver availability. The finish must fit both the packet deadline and the frame. With energy enabled, the first preference among eligible placements is lower modeled energy. The scheduler keeps the complete placement as the admission witness.
 
-#### Proof
-By Lemma 10.2, $\text{OPT} \ge \lceil W/m \rceil$ and $\text{OPT} \ge p_{\max}$.
-Summing these bounds gives $2 \cdot \text{OPT} \ge \lceil W/m \rceil + p_{\max}$.
-In the worst possible assignment where all jobs are placed with minimum machine dispersion, the binary search parameter $w^*$ satisfies:
-$$w^* \le \left\lceil \frac{W}{m} \right\rceil + p_{\max}$$
-By Theorem 3.4, the 2-approximation algorithm guarantees:
-$$C_{\max}^{\text{mach}}(\alpha) \le 2 w^* \le 2 \left( \left\lceil \frac{W}{m} \right\rceil + p_{\max} \right) = X_{\text{tight}}$$
-If $X_{\text{tight}} \le H$, then by transitivity:
-$$C_{\max}^{\text{mach}}(\alpha) \le X_{\text{tight}} \le H$$
-Thus, the schedule is strictly feasible within hypercycle $H$. Zero packets are dropped, and feasibility is proven analytically without simulation. $\blacksquare$
+Inductively each appended interval respects its time window and starts after the previous use of both resources. Each receiver lane serves one packet at a time, so occupancy stays within the configured limit. The load check gives $C_{\max}^{\mathrm{mach}}\leq 2L\leq 2\mathrm{OPT}$ on this trial set. When construction fails, the scheduler tries the full packing algorithm and retains the previous successful schedule if the new candidate is deferred or dropped.
 
----
+Three packets of 4 ms restricted to one of three machines illustrate the error in the former rule. With release zero, deadline and frame length 10 ms, and three receivers, $L=4$ ms. The former test accepted because $2L=8$ ms, although the only usable machine needs 12 ms. Gairing et al., Theorem 3.4, bounds assignment load against the optimum. It supplies no deadline admission test.
 
-### 10.4 Numerical Verification on Benchmark Deployment
 
-Evaluating Theorem 10.3 on our benchmark deployment ($n = 234$ packets, $m = 48$ logical machines, $H = 100{,}000\text{ ms}$, $\tau = 10{,}000\text{ ms}$):
+## 12. Exact benchmark optimum
 
-| Metric | Value | Reference Equation |
-|:---|:---|:---|
-| Total Minimal Workload ($W$) | $14{,}565\text{ ms}$ | $W = \sum_i \min_j p_{ij}$ |
-| Number of Machines ($m$) | 48 | $N_{\text{ch}} \times N_{\text{sf}} = 8 \times 6$ |
-| Average Machine Workload ($L_{\text{avg}}$) | $303.44\text{ ms}$ | $W / m$ |
-| Maximum Single Packet ToA ($p_{\max}$) | $98\text{ ms}$ | $\max_i \min_j p_{ij}$ |
-| **Analytical Lower Bound ($\text{LB}$)** | **$304\text{ ms}$** | $\max(\lceil W/m \rceil, p_{\max})$ |
-| **Proven Upper Bound ($X_{\text{tight}}$)** | **$804\text{ ms}$** | $2 \cdot (\lceil W/m \rceil + p_{\max})$ |
-| **Hypercycle Duration ($H$)** | **$100{,}000\text{ ms}$** | Master period |
-| **Minor Cycle Duration ($\tau$)** | **$10{,}000\text{ ms}$** | Operational dispatch frame |
-| **A Priori Feasibility Ratio ($X_{\text{tight}} / H$)** | **$0.00804$ ($99.2\%$ Safety Margin)** | $X_{\text{tight}} \le H$ |
-| **Minor Frame Feasibility ($X_{\text{tight}} \le \tau$)** | **$804\text{ ms} \le 10{,}000\text{ ms}$ (Certified)** | Feasible within single frame |
+For the default 50-device, 224-packet matrix, the optimum machine-load makespan is **1,238 ms**. This certificate concerns the assignment before release times, deadlines and receiver placement.
 
-**Conclusion:** Because $X_{\text{tight}} = 804\text{ ms} \ll \tau = 10{,}000\text{ ms} \ll H = 100{,}000\text{ ms}$, the workload is **provably schedulable with a $99.2\%$ safety margin**, validating the professor's principle that no simulation is required to verify feasibility.
+**Lower bound.** The packets restricted to the eight SF7 machines consist of 60, 20, 20 and 25 packets with airtimes 62, 72, 88 and 119 ms. They need 9,895 ms in total. A capacity of 1,237 ms per channel leaves one millisecond unused across all eight. The restricted packets alone must therefore form seven loads of exactly 1,237 ms and one of 1,236 ms. Enumerate nonnegative integer solutions of $62a+72b+88c+119d=t$ by ranging each count from zero to the integer quotient of $t$ by its weight. The maximum $a$ is 5 at $t=1237$ and 10 at $t=1236$. Such channels accommodate at most 45 of the required 60 packets of size 62. Hence every assignment needs at least 1,238 ms.
 
----
+**Matching assignment.** Use the highest eligible SF for each packet. Each vector below lists the counts of its airtimes on one channel. Repeated patterns occupy separate channels.
 
-> [!TIP]
-> **Empirical validation:** Your implementation achieved ratio 1302 / 800 = 1.6275 ≤ 2.0 on the benchmark (n = 234, m = 48), confirming the theoretical guarantee with an 18.6% safety margin.
+| SF | Airtimes in vector order (ms) | Eight channel patterns |
+|---|---|---|
+| 7 | 62, 72, 88, 119 | (0,0,10,3), (0,2,7,4), three copies of (7,0,1,6), three copies of (13,6,0,0) |
+| 8 | 165, 134, 114 | (5,1,2), two copies of (3,4,1), (2,4,3), four copies of (3,3,2) |
 
+For each higher SF, sort its packets by descending airtime and assign each to its least-loaded channel. The peak loads for SF9 through SF12 are respectively 576, 1195, 988 and 0 ms. The maximum across all machines is 1,238 ms. The regression test reconstructs the matrix, enumerates both counting bounds and assigns all 224 packet IDs. Reproduce it with `python -m pytest -q -k exact_machine_load_certificate`.
+
+The monolithic scheduler produced a 2,145 ms load, an observed ratio of **1.733** to this exact optimum. The certificate exploits this particular instance's repeated airtimes and machine eligibility. The general approximation proof is independent of it.

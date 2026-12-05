@@ -1,40 +1,28 @@
 #!/usr/bin/env python3
-"""
-Large-Scale Simulation Runner for LoRaWAN R||C_max Scheduling
+"""Measure core machine-load approximation scaling on seeded airtime matrices."""
 
-Simulates all 5 scheduling algorithms across problem sizes n in [100, 10000].
-For each n, runs 10 independent trials with varied random seeds, computing
-the average and standard deviation of makespan, ratio to w*, and runtime.
-
-Outputs:
-  - output/large_scale_simulation.json: Complete raw and aggregated statistics
-  - Generation of publication-quality comparative scaling plots
-"""
-
+import argparse
+import hashlib
+import json
+import math
+import multiprocessing as mp
 import os
+import random
+import statistics
 import sys
 import time
-import math
-import json
-import random
-import argparse
-import multiprocessing as mp
-from typing import Dict, List, Any, Tuple, Optional
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from data_structures import INF
-from lorawan_toa import compute_toa_ms, compute_cost_matrix
 from approximation.binary_search import find_2approx_assignment
 from approximation.graph_utils import compute_loads
-from baselines import (
-    random_assignment,
-    greedy_least_loaded,
-    min_min,
-    max_min,
-)
+from data_structures import INF
+from lorawan_toa import compute_cost_matrix, compute_phy_payload_len, compute_toa_ms
+from validator.bruteforce_comparator import theoretical_lower_bound
 
-# Standard LoRaWAN parameters (EU868 / US915 compliant)
+# LoRa airtime parameters. This stress model ignores duty cycle and regional
+# payload limits (200 B is illegal at SF12 in EU868), so it is not EU868 compliant.
 CHANNELS = list(range(8))
 SPREADING_FACTORS = [7, 8, 9, 10, 11, 12]
 PAYLOAD_SIZES = [20, 50, 100, 200]
@@ -42,7 +30,7 @@ BANDWIDTH_HZ = 125000
 
 # Precompute physical ToA table for fast instance construction
 TOA_TABLE = {
-    (L, sf): max(1, int(math.ceil(compute_toa_ms(L, sf, BANDWIDTH_HZ))))
+    (L, sf): max(1, int(math.ceil(compute_toa_ms(compute_phy_payload_len(L), sf, BANDWIDTH_HZ))))
     for L in PAYLOAD_SIZES
     for sf in SPREADING_FACTORS
 }
@@ -52,12 +40,11 @@ MACHINES = [(ch, sf) for ch in CHANNELS for sf in SPREADING_FACTORS]
 NUM_MACHINES = len(MACHINES)
 
 
-def generate_instance(n: int, seed: int) -> List[List[int]]:
-    """
-    Generate an n x m LoRaWAN ToA matrix P with realistic heterogeneous devices.
+def generate_instance(n: int, seed: int) -> list[list[int]]:
+    """Generate an n x m LoRaWAN ToA matrix P with realistic heterogeneous devices.
 
     Each device has:
-      - Random payload size from [20, 50, 100, 200] bytes
+      - Random application payload size from [20, 50, 100, 200] bytes
       - Path-loss-dependent minimum SF (devices further from gateway require higher SF)
     """
     rng = random.Random(seed)
@@ -74,134 +61,152 @@ def generate_instance(n: int, seed: int) -> List[List[int]]:
     return P
 
 
-def evaluate_trial(args: Tuple[int, int, int]) -> Dict[str, Any]:
-    """
-    Execute 1 simulation trial for a given n and seed across all 5 algorithms.
-    """
+def evaluate_trial(args: tuple[int, int, int]) -> dict[str, Any]:
+    """Measure one assignment on a seeded matrix."""
     n, seed, run_idx = args
     m = NUM_MACHINES
     P = generate_instance(n, seed)
     C = compute_cost_matrix(P, m)
-    b = 1.0 + 1.0 / m
-
-    trial_result = {
+    started = time.perf_counter()
+    assignment, w_star = find_2approx_assignment(n, m, P, C, 1.0 + 1.0 / m)
+    runtime = time.perf_counter() - started
+    if assignment is None:
+        message = f"No assignment for generated feasible instance with {n=} and {seed=}"
+        raise RuntimeError(message)
+    makespan = max(compute_loads(n, m, P, assignment))
+    lower_bound = max(w_star, theoretical_lower_bound(n, m, P))
+    return {
         "n": n,
         "run_idx": run_idx,
         "seed": seed,
-        "algorithms": {}
+        "w_star": w_star,
+        "lower_bound": lower_bound,
+        "makespan": makespan,
+        "ratio": makespan / lower_bound,
+        "runtime": runtime,
     }
 
-    # 1. 2-Approximation (Gairing-Monien-Woclaw)
-    t0 = time.time()
-    alpha_2ap, w_star = find_2approx_assignment(n, m, P, C, b)
-    t_2ap = time.time() - t0
-    if alpha_2ap is not None:
-        ms_2ap = max(compute_loads(n, m, P, alpha_2ap))
-    else:
-        ms_2ap = None
 
-    trial_result["w_star"] = w_star
-    trial_result["algorithms"]["2-Approximation"] = {
-        "makespan": ms_2ap,
-        "time": t_2ap,
-        "ratio": (ms_2ap / w_star) if (ms_2ap and w_star > 0) else None,
-    }
+def _write_checkpoint(path: Path, data: dict[str, Any]) -> None:
+    """Publish a completed JSON document without truncating the previous checkpoint."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as directory:
+        temporary = Path(directory) / "checkpoint.json"
+        with temporary.open("w", encoding="utf-8") as file:
+            json.dump(data, file, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(path)
 
-    # 2. Greedy Least-Loaded (Graham)
-    t0 = time.time()
-    alpha_gr, ms_gr = greedy_least_loaded(n, m, P)
-    t_gr = time.time() - t0
-    trial_result["algorithms"]["Greedy Least-Loaded"] = {
-        "makespan": ms_gr,
-        "time": t_gr,
-        "ratio": (ms_gr / w_star) if (ms_gr and w_star > 0) else None,
-    }
 
-    # 3. Min-Min (Ibarra & Kim)
-    t0 = time.time()
-    alpha_mm, ms_mm = min_min(n, m, P)
-    t_mm = time.time() - t0
-    trial_result["algorithms"]["Min-Min"] = {
-        "makespan": ms_mm,
-        "time": t_mm,
-        "ratio": (ms_mm / w_star) if (ms_mm and w_star > 0) else None,
-    }
+def _study_fingerprint() -> str:
+    """Identify the instance generator, airtime model, solver and measured bounds."""
+    root = Path(__file__).resolve().parent
+    sources = [
+        Path(__file__), root / "lorawan_toa.py", root / "data_structures.py",
+        root / "validator/bruteforce_comparator.py", root / "validator/invariant_checker.py",
+        *sorted((root / "approximation").glob("*.py")),
+    ]
+    digest = hashlib.sha256()
+    for path in sources:
+        digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()
 
-    # 4. Max-Min (Ibarra & Kim)
-    t0 = time.time()
-    alpha_mx, ms_mx = max_min(n, m, P)
-    t_mx = time.time() - t0
-    trial_result["algorithms"]["Max-Min"] = {
-        "makespan": ms_mx,
-        "time": t_mx,
-        "ratio": (ms_mx / w_star) if (ms_mx and w_star > 0) else None,
-    }
 
-    # 5. Random Assignment (Pure ALOHA)
-    t0 = time.time()
-    alpha_rnd, ms_rnd = random_assignment(n, m, P, seed=seed)
-    t_rnd = time.time() - t0
-    trial_result["algorithms"]["Random Assignment"] = {
-        "makespan": ms_rnd,
-        "time": t_rnd,
-        "ratio": (ms_rnd / w_star) if (ms_rnd and w_star > 0) else None,
-    }
+def _valid_summary(entry: object, num_runs: int) -> bool:
+    """Check finite, physically possible aggregates before reusing a packet size."""
+    def finite(value: object) -> bool:
+        return type(value) in (int, float) and abs(value) <= sys.float_info.max and math.isfinite(value)
 
-    return trial_result
+    if not isinstance(entry, dict):
+        return False
+    w = entry.get("w_star_mean")
+    lower = entry.get("lower_bound_mean")
+    if not (finite(w) and finite(lower) and 0 < w <= lower):
+        return False
+    algorithms = entry.get("algorithms")
+    if not isinstance(algorithms, dict) or set(algorithms) != {"2-Approximation"}:
+        return False
+    metrics = algorithms["2-Approximation"]
+    if not isinstance(metrics, dict):
+        return False
+    for name in ("makespan", "ratio", "runtime"):
+        stats = metrics.get(name)
+        if not isinstance(stats, dict) or not all(finite(stats.get(k)) for k in ("min", "mean", "max", "std")):
+            return False
+        lo, mean, hi, std = (stats[k] for k in ("min", "mean", "max", "std"))
+        if not (0 <= lo <= mean <= hi and std >= 0):
+            return False
+        if num_runs == 1 and (lo != hi or std != 0):
+            return False
+        # Population variance cannot exceed (range / 2) squared.
+        if std > (hi - lo) / 2 and not math.isclose(std, (hi - lo) / 2):
+            return False
+    # makespan / bound is computed per trial. The ratio of means is a
+    # bound-weighted average of the individual ratios.
+    ratio = metrics["ratio"]
+    weighted = metrics["makespan"]["mean"] / lower
+    return (1 <= ratio["min"] <= ratio["max"] <= 2
+            and (ratio["min"] <= weighted or math.isclose(ratio["min"], weighted))
+            and (weighted <= ratio["max"] or math.isclose(weighted, ratio["max"])))
 
 
 def run_simulations(
-    n_values: List[int],
+    n_values: list[int],
     num_runs: int = 10,
     num_workers: int = 8,
     base_seed: int = 2026,
-    out_file: Optional[str] = "output/large_scale_simulation.json",
-) -> Dict[str, Any]:
-    """
-    Run the complete simulation suite across all n values with multiprocessing,
+    out_file: str | None = "output/large_scale_simulation.json",
+) -> dict[str, Any]:
+    """Run the complete simulation suite across all n values with multiprocessing,
     checkpointing results incrementally to out_file after each n.
     """
-    print("=" * 76)
-    print("  LARGE-SCALE SIMULATION: LoRaWAN R||C_max Schedulers")
-    print(f"  Range: n = {min(n_values)} to {max(n_values)} ({len(n_values)} points)")
-    print(f"  Repetitions per n: {num_runs} independent trials")
-    print(f"  Workers: {num_workers} parallel CPU processes")
-    print("=" * 76)
+    if not n_values or min(n_values) < 1 or num_runs < 1 or num_workers < 1:
+        raise ValueError("Packet counts, runs and workers must be positive")
+    print(f"Core assignment scaling over {len(n_values)} packet counts, {num_runs} trials each")
 
-    algo_names = [
-        "2-Approximation",
-        "Greedy Least-Loaded",
-        "Min-Min",
-        "Max-Min",
-        "Random Assignment",
-    ]
-
-    aggregated_data: Dict[str, Any] = {
+    aggregated_data: dict[str, Any] = {
+        "study": "core-assignment-v1",
+        "implementation_sha256": _study_fingerprint(),
         "n_values": n_values,
         "num_runs": num_runs,
         "num_machines": NUM_MACHINES,
-        "results": {}
+        "base_seed": base_seed,
+        "results": {},
     }
 
-    # Load existing checkpoint if available
-    if out_file and os.path.exists(out_file):
+    path = Path(out_file) if out_file else None
+    if path is not None and path.exists():
         try:
-            with open(out_file, "r") as f:
-                existing = json.load(f)
-                if "results" in existing:
-                    aggregated_data["results"] = existing["results"]
-                    print(f"  [Resume] Loaded {len(existing['results'])} checkpoints from {out_file}")
-        except Exception:
-            pass
+            with path.open() as file:
+                existing = json.load(file)
+        except (ValueError, OSError) as exc:
+            print(f"Cannot resume checkpoint {path}: {exc}", file=sys.stderr)
+        else:
+            if (
+                isinstance(existing, dict)
+                and isinstance(existing.get("results"), dict)
+                and all(existing.get(key) == aggregated_data[key]
+                        for key in ("study", "implementation_sha256", "base_seed", "num_runs", "num_machines"))
+            ):
+                for n in n_values:
+                    entry = existing["results"].get(str(n))
+                    if _valid_summary(entry, num_runs):
+                        aggregated_data["results"][str(n)] = entry
+                print(f"  [Resume] Loaded {len(aggregated_data['results'])} checkpoints from {path}")
+                if len(aggregated_data["results"]) == len(set(n_values)) and existing != aggregated_data:
+                    _write_checkpoint(path, aggregated_data)
+            else:
+                print(f"Checkpoint settings or schema differ; recomputing {path}", file=sys.stderr)
 
-    ctx = mp.get_context("fork")
+    ctx = mp.get_context()
 
     for n in n_values:
         if str(n) in aggregated_data["results"]:
             print(f"  [Cached] Skipping n = {n:>5} (already in checkpoint)")
             continue
 
-        t_start_n = time.time()
+        t_start_n = time.perf_counter()
         print(f"\n>>> Simulating n = {n:>5} ({num_runs} runs)...", flush=True)
 
         tasks = [
@@ -218,50 +223,29 @@ def run_simulations(
         # Aggregate statistics for this n
         n_summary = {
             "w_star_mean": float(sum(r["w_star"] for r in run_outputs) / num_runs),
-            "algorithms": {}
+            "lower_bound_mean": float(sum(r["lower_bound"] for r in run_outputs) / num_runs),
+            "algorithms": {},
         }
 
-        for algo in algo_names:
-            makespans = [r["algorithms"][algo]["makespan"] for r in run_outputs if r["algorithms"][algo]["makespan"] is not None]
-            ratios = [r["algorithms"][algo]["ratio"] for r in run_outputs if r["algorithms"][algo]["ratio"] is not None]
-            times = [r["algorithms"][algo]["time"] for r in run_outputs]
-
-            def calc_stats(vals: List[float]) -> Dict[str, float]:
-                if not vals:
-                    return {"mean": 0.0, "std": 0.0, "min": 0.0, "max": 0.0}
-                m_val = sum(vals) / len(vals)
-                variance = sum((x - m_val) ** 2 for x in vals) / len(vals)
-                return {
-                    "mean": round(m_val, 2),
-                    "std": round(math.sqrt(variance), 2),
-                    "min": round(min(vals), 2),
-                    "max": round(max(vals), 2),
-                }
-
-            n_summary["algorithms"][algo] = {
-                "makespan": calc_stats(makespans),
-                "ratio": calc_stats(ratios),
-                "runtime": calc_stats(times),
+        metrics = {}
+        for metric in ("makespan", "ratio", "runtime"):
+            values = [row[metric] for row in run_outputs]
+            metrics[metric] = {
+                "mean": statistics.mean(values),
+                "std": statistics.pstdev(values),
+                "min": min(values),
+                "max": max(values),
             }
+        n_summary["algorithms"]["2-Approximation"] = metrics
 
         aggregated_data["results"][str(n)] = n_summary
-        elapsed_n = time.time() - t_start_n
+        elapsed_n = time.perf_counter() - t_start_n
 
         # Incremental save to prevent loss on interrupt
-        if out_file:
-            os.makedirs(os.path.dirname(out_file), exist_ok=True)
-            with open(out_file, "w") as f:
-                json.dump(aggregated_data, f, indent=2)
+        if path is not None:
+            _write_checkpoint(path, aggregated_data)
 
-        # Concise console log
-        approx_ms = n_summary["algorithms"]["2-Approximation"]["makespan"]["mean"]
-        approx_ratio = n_summary["algorithms"]["2-Approximation"]["ratio"]["mean"]
-        greedy_ms = n_summary["algorithms"]["Greedy Least-Loaded"]["makespan"]["mean"]
-        rnd_ms = n_summary["algorithms"]["Random Assignment"]["makespan"]["mean"]
-        print(f"    Completed in {elapsed_n:.1f}s | "
-              f"2-Approx: {approx_ms:.0f} ms (ratio: {approx_ratio:.3f}) | "
-              f"Greedy: {greedy_ms:.0f} ms | "
-              f"Random: {rnd_ms:.0f} ms")
+        print(f"    Completed in {elapsed_n:.1f}s | Mean maximum machine load: {metrics['makespan']['mean']:.1f} ms")
 
     return aggregated_data
 
@@ -271,19 +255,19 @@ def main():
     parser.add_argument("--runs", "-r", type=int, default=10, help="Number of repetitions per n")
     parser.add_argument("--workers", "-w", type=int, default=12, help="Number of CPU worker processes")
     parser.add_argument("--out", "-o", default="output/large_scale_simulation.json", help="Output JSON path")
+    parser.add_argument("--seed", type=int, default=2026, help="Base seed for reproducible trials")
+    parser.add_argument("--sizes", type=int, nargs="+", default=[
+        100, 250, 500, 750, 1000, 1500, 2000, 2500,
+        3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000,
+    ], help="Packet counts to simulate")
     args = parser.parse_args()
 
-    # Dense evaluation grid spanning 100 to 10,000
-    n_values = [
-        100, 250, 500, 750, 1000, 1500, 2000, 2500,
-        3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000
-    ]
-
     total_start = time.time()
-    results = run_simulations(
-        n_values=n_values,
+    run_simulations(
+        n_values=args.sizes,
         num_runs=args.runs,
         num_workers=args.workers,
+        base_seed=args.seed,
         out_file=args.out,
     )
 

@@ -1,5 +1,4 @@
-"""
-Phase 1.5: Energy-Optimal Capacity-Constrained Downshifting.
+"""Phase 1.5: Greedy capacity-constrained energy reduction.
 
 Optimizes the Phase 1 assignment to minimize total radio energy consumption
 across all packets while strictly maintaining:
@@ -9,27 +8,31 @@ across all packets while strictly maintaining:
 
 Algorithm:
   - Considers all packets assigned to higher spreading factors (SF > 7).
-  - Greedily downshifts packets to lower-SF machines that offer the highest energy reduction Delta E.
-  - Ensures target machine load after receiving the job satisfies delta_target + P[i][target] <= 2 * w_star.
-  - Performs intra-SF channel load balancing to prevent channel bottlenecks.
+  - Greedily downshifts packets to lower-SF machines that offer the highest
+    energy reduction Delta E.
+  - Ensures target machine load after receiving the job satisfies
+    delta_target + P[i][target] <= 2 * w_star.
+  - Performs same-SF load balancing; these moves are counted separately
+    and save no energy.
 """
 
-from typing import List, Tuple, Dict, Optional
-from data_structures import Machine, INF
+from data_structures import INF, Machine
+
+MIN_ENERGY_SAVING_MJ = 1e-4
+MIN_LOAD_REDUCTION_MS = 10
 
 
 def energy_optimal_downshift(
     n: int,
     m: int,
-    P: List[List[int]],
-    E: List[List[float]],
-    alpha: List[int],
+    P: list[list[int]],
+    E: list[list[float]],
+    alpha: list[int],
     w_star: int,
-    machines: List[Machine],
-    H_ms: Optional[int] = None,
-) -> Tuple[List[int], Dict[str, float]]:
-    """
-    Downshift packet assignments to minimize total energy subject to makespan <= 2 * w_star.
+    machines: list[Machine],
+    H_ms: int | None = None,
+) -> tuple[list[int], dict[str, float]]:
+    """Downshift packet assignments to reduce energy with makespan <= 2 * w_star.
 
     Parameters
     ----------
@@ -52,7 +55,9 @@ def energy_optimal_downshift(
     -------
     (alpha_star, energy_stats)
         alpha_star: Energy-optimized assignment list.
-        energy_stats: Dictionary containing initial energy, optimized energy, and savings.
+        energy_stats: Dictionary containing initial energy, optimized energy,
+                      and savings.
+
     """
     if n == 0 or m == 0 or not alpha:
         return list(alpha), {
@@ -61,6 +66,7 @@ def energy_optimal_downshift(
             "energy_saved_mj": 0.0,
             "energy_reduction_pct": 0.0,
             "downshift_moves": 0,
+            "rebalance_moves": 0,
         }
 
     # Strict capacity bound: preserves the 2-approximation theorem
@@ -85,7 +91,8 @@ def energy_optimal_downshift(
         if 0 <= curr_alpha[i] < m and E[i][curr_alpha[i]] < INF
     )
 
-    downshift_moves = 0
+    downshift_moves = 0  # moves that change SF to save energy
+    rebalance_moves = 0  # same-SF moves that only level load
     improved = True
     max_passes = 10  # Each packet can downshift at most 5 SF levels
 
@@ -125,27 +132,48 @@ def energy_optimal_downshift(
                     continue
 
                 delta_e = curr_e - target_e
-                if delta_e > 1e-4:
+                if delta_e > MIN_ENERGY_SAVING_MJ:
                     # Significant energy reduction
-                    candidate_moves.append((delta_e, i, curr_mach, target_mach, target_p, curr_p))
-                elif abs(delta_e) <= 1e-4 and target_sf == curr_sf:
-                    # Same energy / SF: use as secondary load-leveling if target is significantly less loaded
+                    candidate_moves.append(
+                        (delta_e, i, curr_mach, target_mach, target_p, curr_p),
+                    )
+                elif delta_e == 0 and target_sf == curr_sf:
+                    # Same energy / SF: use as secondary load-leveling
+                    # if target is significantly less loaded
                     load_reduction = loads[curr_mach] - (loads[target_mach] + target_p)
-                    if load_reduction > 10:  # meaningful load balance
+                    # meaningful load balance
+                    if load_reduction > MIN_LOAD_REDUCTION_MS:
                         # Small positive priority for balancing
-                        candidate_moves.append((0.001 * load_reduction, i, curr_mach, target_mach, target_p, curr_p))
+                        candidate_moves.append(
+                            (
+                                0.001 * load_reduction,
+                                i,
+                                curr_mach,
+                                target_mach,
+                                target_p,
+                                curr_p,
+                            ),
+                        )
 
         # Sort candidate moves by descending energy reduction
         candidate_moves.sort(key=lambda x: x[0], reverse=True)
 
         # Apply non-conflicting moves in this pass
-        for delta_e, i, src, dst, dst_p, src_p in candidate_moves:
+        for _delta_e, i, src, dst, dst_p, src_p in candidate_moves:
+            if (
+                E[i][src] == E[i][dst]
+                and loads[src] - (loads[dst] + dst_p) <= MIN_LOAD_REDUCTION_MS
+            ):
+                continue
             # Re-verify capacity constraint dynamically
             if loads[dst] + dst_p <= cap_bound and curr_alpha[i] == src:
                 curr_alpha[i] = dst
                 loads[src] -= src_p
                 loads[dst] += dst_p
-                downshift_moves += 1
+                if machines[dst].sf == machines[src].sf:
+                    rebalance_moves += 1
+                else:
+                    downshift_moves += 1
                 improved = True
 
     # Compute final energy
@@ -156,7 +184,9 @@ def energy_optimal_downshift(
     )
 
     energy_saved = max(0.0, initial_energy - optimized_energy)
-    reduction_pct = (energy_saved / initial_energy * 100.0) if initial_energy > 0 else 0.0
+    reduction_pct = (
+        (energy_saved / initial_energy * 100.0) if initial_energy > 0 else 0.0
+    )
 
     stats = {
         "initial_energy_mj": round(initial_energy, 3),
@@ -164,7 +194,7 @@ def energy_optimal_downshift(
         "energy_saved_mj": round(energy_saved, 3),
         "energy_reduction_pct": round(reduction_pct, 2),
         "downshift_moves": downshift_moves,
+        "rebalance_moves": rebalance_moves,
     }
 
     return curr_alpha, stats
-
